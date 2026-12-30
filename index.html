@@ -17,7 +17,7 @@
   <div class="brand"><strong>Sprężyna</strong><span>BTC, 5 min, konto na papierze</span></div>
   <div class="quote"><b id="price">Łączę…</b><span id="chg"></span></div>
   <div class="equity"><b id="equity"></b><span id="equityNote"></span></div>
-  <div class="links"><span id="conn" class="conn">łączę</span><button id="bSim">Symulacja</button><button id="bInfo">Jak to działa</button><button id="bSet">Ustawienia</button></div>
+  <div class="links"><span id="conn" class="conn">łączę</span><button id="bJournal">Journal</button><button id="bSim">Symulacja</button><button id="bInfo">Jak to działa</button><button id="bSet">Ustawienia</button></div>
 </header>
 <p id="simBanner" class="sim" hidden>Symulacja: ceny, zlecenia i wynik są wymyślone. Pokazuje w około 2 minuty wszystkie etapy pracy bota. <a href="./">Wróć do danych na żywo</a></p>
 
@@ -40,15 +40,17 @@
     <section><h2><i style="--c:linear-gradient(90deg,#0a7f78 50%,#d8492b 50%)"></i>Order flow</h2><p id="flowNote" class="note"></p>
       <div class="split" aria-hidden="true"><span id="splitBuy"></span></div><dl id="flowFacts"></dl></section>
     <section><h2><i style="--c:#4b4fc4"></i>Open interest</h2><p id="oiNote" class="note"></p><dl id="oiFacts"></dl></section>
+    <section><h2><i style="--c:#14212e"></i>Najbliższe likwidacje</h2><p id="liqNote" class="note"></p><ul id="liqList" class="liq"></ul><p id="liqSrc" class="src"></p></section>
     <section><h2><i style="--c:#a1368a"></i>Makro</h2><p id="macroNote" class="note"></p><ul id="events"></ul><h3>Nagłówki, które mogą ruszyć BTC</h3><ul id="news"></ul></section>
   </aside>
 
   <section class="dock">
-    <div><h2>Dziennik bota</h2><ol id="log"></ol></div>
-    <div><h2>Zamknięte transakcje <em id="stats"></em></h2><div class="tablewrap"><table id="trades"></table></div></div>
+    <div><h2>Co zrobił bot</h2><ol id="log"></ol></div>
+    <div><h2>Transakcje <em id="stats"></em><button id="bJournal2">Otwórz journal</button></h2><div class="tablewrap"><table id="trades"></table></div></div>
   </section>
 </main>
 
+<dialog id="dlgJournal"><form method="dialog"><button aria-label="Zamknij">Zamknij</button></form><div id="journal"></div></dialog>
 <dialog id="dlgInfo"><form method="dialog"><button aria-label="Zamknij">Zamknij</button></form><div id="infoBody"></div></dialog>
 <dialog id="dlgSet"><form method="dialog"><button aria-label="Zamknij">Zamknij</button></form>
   <h2>Ustawienia</h2>

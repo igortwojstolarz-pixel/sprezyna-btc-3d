@@ -5,6 +5,8 @@
 import { BAR, CFG, indicators, detectRange, breakoutTests, tradePlan, volumeProfile } from './js/detector.js';
 import { Market, SimFeed, LiveFeed } from './js/feed.js';
 import { Bot } from './js/bot.js';
+import { liquidationMap, liqPrice, bingxMap, usable } from './js/liq.js';
+import { journalStats, toCSV } from './js/journal.js';
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { c ? pass++ : fail++; o.insertAdjacentHTML('beforeend', `<span class="${c ? '' : 'f'}">${c ? 'OK ' : 'BŁĄD'} ${n} ${x}</span>\n`); };
 let s = 7; const rnd = () => (s = (s * 1664525 + 1013904223) % 4294967296) / 4294967296;
@@ -44,6 +46,7 @@ for (const dir of [1, -1]) {
   const n = dir > 0 ? 'long' : 'short', kinds = b.log.map(l => l.kind);
   ok(`${n}: konsolidacja wykryta na starcie`, start === 'RANGE'); ok(`${n}: fałszywe wybicie rozpoznane`, kinds.includes('fake'));
   ok(`${n}: jedna transakcja w dobrą stronę`, b.trades.length === 1 && b.trades[0].dir === dir, JSON.stringify(b.trades[0]));
+  const T0 = b.trades[0]; ok(`${n}: journal ma komplet danych`, T0 && T0.bars.length > 20 && T0.tests.length === 10 && T0.ctx.length >= 3 && T0.mfe >= T0.r && T0.mae <= 0 && T0.fees > 0, T0 && `mfe ${T0.mfe.toFixed(2)} mae ${T0.mae.toFixed(2)}, ${JSON.stringify(T0).length} znaków`);
   ok(`${n}: saldo zgadza się z transakcjami`, Math.abs(10000 + b.trades.reduce((s, x) => s + x.usd, 0) - b.equity) < 1e-6);
   o.append(seen.join(' > ') + '\n' + b.log.map(l => '   ' + l.text).reverse().join('\n') + '\n');
 }
@@ -60,5 +63,19 @@ for (const dir of [1, -1]) {
   await p; window.fetch = real;
   ok('arkusz widoczny od razu, zanim dogoni strumień', seen); ok('arkusz zsynchronizowany z opóźnionym strumieniem', f.synced && f.lastU === 30);
   ok('zmiany naniesione, stare pominięte', m.bids.get(99) === 3 && !m.bids.has(98) && !m.asks.has(101) && m.asks.get(102) === 2); }
+// Likwidacje
+{ const near = (a, b) => Math.abs(a - b) < 60;
+  ok('cena likwidacji longa i shorta', near(liqPrice(50000, 100, true), 49700) && near(liqPrice(50000, 10, false), 54800));
+  const bars = [{ h: 50010, l: 49990, c: 50000, oi: 1000 }, { h: 50010, l: 49990, c: 50000, oi: 1100 }], M = liquidationMap(bars, 50000);
+  ok('przyrost OI tworzy poziomy po obu stronach', M.longs.length === 4 && M.shorts.length === 4 && Math.abs(M.longs.reduce((s, x) => s + x.size / x.price, 0) - 100) < 1);
+  const S = liquidationMap([...bars, { h: 50010, l: 49600, c: 49900, oi: null }], 49900); ok('poziom przebity przez cenę znika', S.longs.length === 3 && S.shorts.length === 4);
+  const D = liquidationMap([...bars, { h: 50010, l: 49990, c: 50000, oi: 550 }], 50000); ok('spadek OI zmniejsza skupiska', Math.abs(D.longs[0].size / M.longs[0].size - 0.5) < 1e-6);
+  const day = { status: 'ok', updated: 1000, points: [[49000, 10], [49010, 5], [49500, 8], [51000, 40], [55000, 45], [50500, 3]] }, B = bingxMap(day, 50000);
+  ok('BingX: bliższe duże skupisko przed trochę większym dalekim', near(B.up[0].price, 51000) && near(B.down[0].price, 49000), `${B.up[0].price} ${B.down[0].price}`); ok('BingX: siły sąsiednich poziomów sumują się', B.down[0].size === 15);
+  ok('stare albo brakujące dane BingX odrzucone', usable(day, 2000) && !usable(day, 1000 + 46 * 60000) && !usable({ status: 'no_key' }, 0) && !usable(null, 0)); }
+// Journal
+{ const tr = [100, -50, -50, 200].map((u, i) => ({ usd: u, r: u / 50, t0: i, t1: i + 1, dir: 1, entry: 1, exit: 2, reason: 'cel' })), J = journalStats(tr, 10200);
+  ok('statystyki journala', J.start === 10000 && J.wins === 2 && J.winRate === 50 && J.pf === 3 && Math.abs(J.dd - 100 / 10100 * 100) < 1e-9 && J.avgR === 1);
+  const csv = toCSV([{ ...tr[0], note: '=1+1; "x"' }]); ok('CSV: przecinki, cudzysłowy, bez formuł', csv.includes('100,00') && csv.includes(`"'=1+1; ""x"""`) && csv.split('\r\n').length === 2); }
 o.append(`\n${pass} zaliczonych, ${fail} błędów`); document.title = `${pass}/${pass + fail}`;
 </script></html>
