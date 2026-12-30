@@ -9,7 +9,7 @@ export class Bot extends EventTarget {
     super();
     this.m = market; this.macro = macro; this.store = store;
     this.state = 'SCAN'; this.range = null; this.nearest = null; this.past = []; this.fakes = []; this.brk = null; this.minT = 0; this.coolUntil = 0;
-    this.log = []; this.cfg = { ...CFG };
+    this.log = []; this.cfg = { ...CFG }; this.away = 'karta była zamknięta';
     const s = store.load();
     this.equity = s.equity ?? 10000; this.trades = s.trades ?? []; this.pos = s.pos ?? null;
     if (s.passScore) this.cfg.passScore = s.passScore;
@@ -26,7 +26,7 @@ export class Bot extends EventTarget {
     const c = this.m.closed; this.ind = indicators(c);
     this.past = pastRanges(c, this.ind).slice(-8);
     this.say('info', `Wczytano ${c.length} świec 5 min. Wcześniejsze konsolidacje w tle: ${this.past.length}.`);
-    if (this.pos) { this.range = this.pos.range; this.set('POS'); this.say('info', 'Wznawiam pozycję na papierze zapisaną przy poprzedniej wizycie.'); }
+    if (this.pos) { this.range = this.pos.range; this.set('POS'); this.say('info', 'Wznawiam pozycję na papierze zapisaną wcześniej.'); }
     else { const last = this.past[this.past.length - 1]; this.minT = last ? last.t1 + BAR : 0; this.scan(); }
     this.m.addEventListener('close', e => this.onClose(e.detail));
     this.m.addEventListener('tick', () => this.tick());
@@ -37,9 +37,9 @@ export class Bot extends EventTarget {
     for (const k of minutes) {
       const p = this.pos; if (!p || k.t < p.checked) continue;
       const hitSL = p.dir > 0 ? k.l <= p.sl : k.h >= p.sl, hitTP = p.dir > 0 ? k.h >= p.tp : k.l <= p.tp;
-      if (hitSL) return this.exit(p.sl, p.be ? 'stop na zero (karta była zamknięta)' : 'stop loss (karta była zamknięta)', k.t);
-      if (hitTP) return this.exit(p.tp, 'cel (karta była zamknięta)', k.t);
-      if (k.t - p.t >= CFG.timeStopBars * BAR) return this.exit(k.c, 'limit czasu (karta była zamknięta)', k.t);
+      if (hitSL) return this.exit(p.sl, p.be ? `stop na zero (${this.away})` : `stop loss (${this.away})`, k.t);
+      if (hitTP) return this.exit(p.tp, `cel (${this.away})`, k.t);
+      if (k.t - p.t >= CFG.timeStopBars * BAR) return this.exit(k.c, `limit czasu (${this.away})`, k.t);
       this.track(p.dir > 0 ? k.h : k.l); this.track(p.dir > 0 ? k.l : k.h); p.checked = k.t + 60000;
     }
   }

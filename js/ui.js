@@ -32,6 +32,7 @@ export class UI {
 
   story() {
     const { m, bot } = this, b = bot, p = m.price, r = b.range, now = m.now();
+    if (b.offline) return b.seen ? ['Bot na serwerze nie odpowiada', `Ostatni kontakt ${dur(Date.now() - b.seen)} temu. Rynek poniżej jest na żywo, ale stan bota pochodzi sprzed przerwy. Próbuję ponownie.`] : ['Łączę się z botem na serwerze', 'Rynek poniżej jest już na żywo.'];
     if (b.state === 'RANGE') {
       const pos = (p - r.bottom) / r.width, i = b.info, where = pos > 0.75 ? 'przy górnej krawędzi' : pos < 0.25 ? 'przy dolnej krawędzi' : 'w środku zakresu';
       const parts = [`Cena jest ${where}. Zakres ma ${num(r.width)} $ (${num(r.width / r.atr, 1)} ATR), ${plural(r.touchTop.length, 'dotknięcie', 'dotknięcia', 'dotknięć')} góry i ${plural(r.touchBottom.length, 'dotknięcie', 'dotknięcia', 'dotknięć')} dołu.`];
@@ -63,7 +64,7 @@ export class UI {
     const { m, bot, macro } = this, c = m.closed, now = m.now(), st = bot.state; if (!m.price || !c.length) return;
     const day = c[Math.max(0, c.length - 288)], dayPct = (m.price / day.c - 1) * 100;
     text('price', px(m.price)); text('chg', `${pct(dayPct, 2)} w 24 h`);
-    text('equity', `${num(bot.equity, 2)} USDT`); text('equityNote', 'wirtualne konto');
+    text('equity', bot.remote && !bot.seen ? '' : `${num(bot.equity, 2)} USDT`); text('equityNote', bot.remote ? 'wirtualne konto, bot na serwerze' : 'wirtualne konto');
     const bad = bot.health(); $('conn').className = `conn ${bad.length ? 'bad' : 'ok'}`; text('conn', bad.length ? `brak: ${bad.join(', ')}` : this.feed.status.market);
 
     const step = { SCAN: 0, RANGE: 1, BREAK: 2, POS: 3, COOL: 3 }[st];
@@ -121,7 +122,7 @@ export class UI {
     const row = (x, n) => `<li><b>${px(x.price)}</b><span>${far(x)}, ${n}</span><em>${amount(x)}</em><i style="width:${(x.size / L.top * 100).toFixed(0)}%"></i></li>`, by = (a, b) => b.price - a.price;
     html('liqList', [...L.up].sort(by).map(x => row(x, 'shorty')).join('') + `<li class="here">Cena ${px(m.price)}</li>` + [...L.down].sort(by).map(x => row(x, 'longi')).join(''));
     text('liqSrc', bx ? `Źródło: model BingX, sprzed ${dur(now - L.updated)}. Siła 100 to najmocniejsze skupisko na liście, a nie kwota.`
-      : `Własny szacunek z open interest Binance przy założonej dźwigni od 10× do 100×. ${m.liqData?.status === 'error' ? 'BingX chwilowo nie odpowiada.' : m.liqData?.status === 'ok' ? 'Dane BingX są zbyt stare.' : 'Dane BingX nie są jeszcze podłączone.'}`);
+      : `Własny szacunek z open interest Binance przy założonej dźwigni od 10× do 100×. ${m.liqData?.status === 'error' ? 'BingX chwilowo nie odpowiada.' : m.liqData?.status === 'ok' ? 'Dane BingX są zbyt stare.' : ''}`.trim());
   }
   macroPanel(now) {
     const { macro } = this, b = macro.blocking(now), n = macro.next(now);
@@ -138,9 +139,9 @@ export class UI {
   }
 }
 
-export const INFO = `
+export const INFO = remote => `
 <h2>Jak działa bot</h2>
-<p>Działa w tej karcie przeglądarki, na danych na żywo z Binance Futures (kontrakt BTCUSDT). Handluje tylko wirtualnymi pieniędzmi i nie ma połączenia z żadnym kontem.</p>
+<p>Działa ${remote ? 'na serwerze przez całą dobę' : 'w tej karcie przeglądarki'}, na danych na żywo z Binance Futures (kontrakt BTCUSDT). Handluje tylko wirtualnymi pieniędzmi i nie ma połączenia z żadnym kontem.</p>
 <h3>1. Wykrywa konsolidację</h3>
 <p>Po każdej zamkniętej świecy sprawdza okna od 1 do 6 godzin i ocenia je siedmioma kryteriami: Choppiness Index, dotknięcia krawędzi, efektywność ruchu, nachylenie, ADX, kurczenie się zmienności i ścisk Bollingera. Potrzebuje 75 punktów na 100 i co najmniej dwóch dotknięć z każdej strony. Kliknij kryterium w panelu, żeby zobaczyć, co mierzy.</p>
 <p>W trakcie konsolidacji zbiera też to, czego nie widać na świecach: przy jakiej cenie przeszło najwięcej obrotu, kto agresywnie kupuje lub sprzedaje bez efektu (absorpcja), czy przybywa otwartych pozycji i ile było fałszywych wybić.</p>
@@ -155,6 +156,6 @@ export const INFO = `
 <p>Czarne belki po prawej od świec pokazują, przy jakich cenach skupiają się likwidacje: nad ceną shortów, pod ceną longów. Dłuższa belka to większe skupisko. To zawsze model, bo giełdy nie podają cen likwidacji cudzych pozycji. Mapa jest podglądem i nie wpływa na decyzje bota.</p>
 <h3>Czego nie wiadomo</h3>
 <p>Progi i wagi dobrałem na podstawie opisanych metod, ale nie sprawdziłem ich na historii, bo miało nie być backtestu. Nie ma więc dowodu, że ta strategia zarabia. Konto na papierze jest po to, żeby się przekonać.</p>
-<p>Bot pracuje tylko wtedy, gdy karta jest otwarta. Otwartą pozycję po powrocie rozlicza według świec z czasu nieobecności.</p>
+<p>${remote ? 'Strona tylko pokazuje stan bota i każdy widzi ten sam journal. Notatki przy transakcjach zapisują się wyłącznie w Twojej przeglądarce.' : 'Bot pracuje tylko wtedy, gdy karta jest otwarta. Otwartą pozycję po powrocie rozlicza według świec z czasu nieobecności.'}</p>
 <h3>Źródła metod</h3>
 <ul><li><a href="https://arxiv.org/abs/1011.6402" target="_blank" rel="noopener">Cont, Kukanov, Stoikov: The Price Impact of Order Book Events</a> (OFI, badane na akcjach)</li><li><a href="https://link.springer.com/doi/10.1007/s42521-019-00007-w" target="_blank" rel="noopener">Silantyev: Order flow analysis of cryptocurrency markets</a> (przepływ transakcji lepiej tłumaczy ruch niż sam arkusz)</li><li><a href="https://www.buildix.trade/blog/bitcoin-64k-66k-range-orderflow-read-july-2026" target="_blank" rel="noopener">Buildix: wybicie a open interest</a> (komentarz rynkowy, nie badanie)</li><li><a href="https://chartschool.stockcharts.com/table-of-contents/market-analysis/wyckoff-analysis-articles/wyckoff-stock-analysis" target="_blank" rel="noopener">StockCharts: metoda Wyckoffa</a></li></ul>`;

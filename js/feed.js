@@ -133,7 +133,7 @@ export class LiveFeed {
 
   async start() {
     await this.history();
-    this.openMarket(); this.openBook(); this.pollOI(); this.loadLiq(); setInterval(() => this.loadLiq(), 120000);
+    this.openMarket(); this.openBook(); this.pollOI(); this.loadLiq(); setInterval(() => this.loadLiq(), 120000); setInterval(() => this.loadHourly(), 6 * 3600000);
     // Zapas na wypadek ciszy w strumieniu. Główny rytm nadają wiadomości WebSocket, bo timery w ukrytej karcie zwalniają.
     this.timer = setInterval(() => { this.backup(); this.heartbeat(); }, 2000);
   }

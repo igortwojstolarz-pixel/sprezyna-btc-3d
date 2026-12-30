@@ -1,5 +1,6 @@
 import { Market, LiveFeed, SimFeed, fetchMinutes } from './feed.js';
 import { Bot } from './bot.js';
+import { RemoteBot } from './remote.js';
 import { Macro } from './macro.js';
 import { UI, INFO } from './ui.js';
 import { Journal } from './journal.js';
@@ -8,12 +9,16 @@ import { btc, num, hm, px } from './format.js';
 const $ = id => document.getElementById(id);
 const q = new URLSearchParams(location.search), sim = q.has('symulacja');
 const KEY = 'sprezyna-v1';
-const store = sim ? { load: () => ({}), save() {} } : {
-  load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } },
-  save(v) { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch { /* tryb prywatny: konto żyje do zamknięcia karty */ } },
-};
+const local = key => ({
+  load() { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } },
+  save(v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* tryb prywatny: konto żyje do zamknięcia karty */ } },
+});
+const store = sim ? { load: () => ({}), save() {} } : local(KEY);
+// Adres bota na serwerze. Pusty oznacza, że bot pracuje w tej karcie.
+const server = sim ? '' : await fetch('data/server.json', { cache: 'no-cache' }).then(r => r.json()).then(d => d.url || '').catch(() => '');
 
-const market = new Market(), macro = new Macro(), bot = new Bot(market, macro, store);
+const market = new Market(), macro = new Macro(), bot = server ? new RemoteBot(market, server, local('sprezyna-notatki')) : new Bot(market, macro, store);
+if (server) { const own = macro.source; macro.source = () => bot.get('/macro.json').catch(own); }
 const feed = sim ? new SimFeed(market, { dir: q.get('symulacja') === 'short' ? -1 : 1, barMs: +q.get('tempo') || 7000 }) : new LiveFeed(market);
 market.status = feed.status;
 const ui = new UI(market, bot, macro, feed);
@@ -21,7 +26,8 @@ if (sim) { $('simBanner').hidden = false; $('bSim').hidden = true; }
 
 const journal = new Journal($('journal'), bot, sim);
 $('bJournal').onclick = $('bJournal2').onclick = () => { journal.render(); $('dlgJournal').showModal(); };
-$('infoBody').innerHTML = INFO;
+$('infoBody').innerHTML = INFO(!!server);
+if (server) { $('iPass').disabled = $('iRisk').disabled = true; $('bReset').hidden = true; $('setNote').hidden = false; }
 $('bInfo').onclick = () => $('dlgInfo').showModal();
 $('bSim').onclick = () => { location.search = '?symulacja'; };
 $('bSet').onclick = () => { sync(); $('dlgSet').showModal(); };
@@ -43,11 +49,12 @@ async function boot() {
     }
   }
   if (!sim) macro.start(() => ui.render()); else macro.error = 'W symulacji kalendarz i nagłówki są wyłączone.';
-  if (bot.pos) for (let from = bot.pos.checked; bot.pos && from < Date.now();) {
+  if (!server && bot.pos) for (let from = bot.pos.checked; bot.pos && from < Date.now();) {
     const k = await fetchMinutes(from).catch(() => []); if (!k.length) break;
     bot.replayPosition(k); from = k[k.length - 1].t + 60000; if (k.length < 1000) break;
   }
-  bot.init(); ui.render(); setInterval(() => { ui.render(); if ($('dlgJournal').open) journal.render(); }, 500);
+  if (server) await bot.start(); else bot.init();
+  ui.render(); setInterval(() => { ui.render(); if ($('dlgJournal').open) journal.render(); }, 500);
   market.addEventListener('tick', () => { if (document.hidden) document.title = `${px(market.price)} · ${$('headline').textContent}`; });
   await scene();
 }

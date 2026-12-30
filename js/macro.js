@@ -24,6 +24,7 @@ const polish = t => (NAMES.find(([re]) => re.test(t)) || [0, t])[1];
 
 export class Macro {
   constructor() { this.events = []; this.news = []; this.updated = 0; this.newsAt = 0; this.error = null; }
+  async source() { const r = await fetch(`data/macro.json?t=${Math.floor(Date.now() / 300000)}`); if (!r.ok) throw 0; return r.json(); }
 
   async start(onUpdate) {
     this.onUpdate = onUpdate;
@@ -34,8 +35,7 @@ export class Macro {
   }
   async loadFile() {
     try {
-      const r = await fetch(`data/macro.json?t=${Math.floor(Date.now() / 300000)}`); if (!r.ok) throw 0;
-      const d = await r.json(); this.updated = Date.parse(d.updated);
+      const d = await this.source(); this.updated = Date.parse(d.updated);
       this.events = d.events.map(e => ({ title: polish(e.title), raw: e.title, t: Date.parse(e.date), impact: e.impact, forecast: e.forecast, previous: e.previous }))
         .filter(e => e.t).sort((a, b) => a.t - b.t);
       this.merge(d.news || []); this.error = null;
