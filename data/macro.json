@@ -1,0 +1,631 @@
+{
+ "updated": "2026-12-30T21:31:31.913058+00:00",
+ "events": [
+  {
+   "title": "Goods Trade Balance",
+   "date": "2026-12-28T08:30:00-05:00",
+   "impact": "Low",
+   "forecast": "-145.7B",
+   "previous": "-149.5B"
+  },
+  {
+   "title": "Prelim Wholesale Inventories m/m",
+   "date": "2026-12-28T08:30:00-05:00",
+   "impact": "Low",
+   "forecast": "0.5%",
+   "previous": "0.9%"
+  },
+  {
+   "title": "President Trump Speaks",
+   "date": "2026-12-28T09:30:00-05:00",
+   "impact": "Medium",
+   "forecast": "",
+   "previous": ""
+  },
+  {
+   "title": "HPI m/m",
+   "date": "2026-12-29T09:00:00-05:00",
+   "impact": "Low",
+   "forecast": "0.1%",
+   "previous": "0.0%"
+  },
+  {
+   "title": "S&P/CS Composite-20 HPI y/y",
+   "date": "2026-12-29T09:00:00-05:00",
+   "impact": "Low",
+   "forecast": "2.4%",
+   "previous": "2.6%"
+  },
+  {
+   "title": "API Weekly Statistical Bulletin",
+   "date": "2026-12-29T16:30:00-05:00",
+   "impact": "Low",
+   "forecast": "",
+   "previous": ""
+  },
+  {
+   "title": "Chicago PMI",
+   "date": "2026-12-30T09:45:00-05:00",
+   "impact": "Low",
+   "forecast": "56.2",
+   "previous": "57.4"
+  },
+  {
+   "title": "Crude Oil Inventories",
+   "date": "2026-12-30T10:30:00-05:00",
+   "impact": "Low",
+   "forecast": "0.5M",
+   "previous": "0.8M"
+  },
+  {
+   "title": "FOMC Meeting Minutes",
+   "date": "2026-12-30T14:00:00-05:00",
+   "impact": "High",
+   "forecast": "",
+   "previous": ""
+  },
+  {
+   "title": "Unemployment Claims",
+   "date": "2026-12-31T08:30:00-05:00",
+   "impact": "Low",
+   "forecast": "188K",
+   "previous": "181K"
+  },
+  {
+   "title": "Natural Gas Storage",
+   "date": "2026-12-31T10:30:00-05:00",
+   "impact": "Low",
+   "forecast": "-92B",
+   "previous": "-101B"
+  },
+  {
+   "title": "Bank Holiday",
+   "date": "2027-01-01T08:00:00-05:00",
+   "impact": "Holiday",
+   "forecast": "",
+   "previous": ""
+  }
+ ],
+ "news": [
+  {
+   "source": "Cointelegraph",
+   "title": "Zcash nears $1K, heads for back-to-back annual gains despite crypto downturn",
+   "link": "https://cointelegraph.com/news/zcash-nears-1k-back-to-back-annual-gains-despite-crypto-downturn?utm_source=rss_feed&utm_medium=rss&utm_campaign=rss_partner_inbound",
+   "date": "2026-12-30T20:04:25+00:00"
+  },
+  {
+   "source": "Cointelegraph",
+   "title": "New York overhauls stablecoin rules ahead of GENIUS Act rollout",
+   "link": "https://cointelegraph.com/news/new-york-overhauls-stablecoin-rules-genius-act-rollout?utm_source=rss_feed&utm_medium=rss&utm_campaign=rss_partner_inbound",
+   "date": "2026-12-30T19:38:27+00:00"
+  },
+  {
+   "source": "Cointelegraph",
+   "title": "Ethereum researcher claims AI advance that could weaken crypto wallet security",
+   "link": "https://cointelegraph.com/news/ethereum-foundation-researcher-claims-unverified-advance-in-elliptic-curve-cryptography?utm_source=rss_feed&utm_medium=rss&utm_campaign=rss_partner_inbound",
+   "date": "2026-12-30T19:09:45+00:00"
+  },
+  {
+   "source": "Cointelegraph",
+   "title": "Bittensor co-founder pledges to repay users after $39M hack",
+   "link": "https://cointelegraph.com/news/bittensor-co-founder-pledges-reimburse-users-following-39m-hack?utm_source=rss_feed&utm_medium=rss&utm_campaign=rss_partner_inbound",
+   "date": "2026-12-30T18:25:50+00:00"
+  },
+  {
+   "source": "Cointelegraph",
+   "title": "Why Coinbase may need a new clearinghouse for Bitcoin perpetuals",
+   "link": "https://cointelegraph.com/news/why-coinbase-may-need-new-clearinghouse-bitcoin-perpetuals?utm_source=rss_feed&utm_medium=rss&utm_campaign=rss_partner_inbound",
+   "date": "2026-12-30T16:21:32+00:00"
+  },
+  {
+   "source": "Cointelegraph",
+   "title": "Bitcoin price tests $49K as markets brace for Fed minutes",
+   "link": "https://cointelegraph.com/markets/bitcoin-price-tests-49k-as-markets-brace-for-fed-minutes?utm_source=rss_feed&utm_medium=rss&utm_campaign=rss_partner_inbound",
+   "date": "2026-12-30T15:59:01+00:00"
+  },
+  {
+   "source": "Cointelegraph",
+   "title": "Zcash co-founder aims to make privacy proofs quantum-resistant within weeks",
+   "link": "https://cointelegraph.com/news/zcash-co-founder-quantum-proof-private-transactions-weeks?utm_source=rss_feed&utm_medium=rss&utm_campaign=rss_partner_inbound",
+   "date": "2026-12-30T13:48:57+00:00"
+  },
+  {
+   "source": "Cointelegraph",
+   "title": "Here’s what happened in crypto today",
+   "link": "https://cointelegraph.com/news/what-happened-in-crypto-today?utm_source=rss_feed&utm_medium=rss&utm_campaign=rss_partner_inbound",
+   "date": "2026-12-30T13:20:30+00:00"
+  },
+  {
+   "source": "Cointelegraph",
+   "title": "US judge freezes approvals for stock perps on Coinbase and Kalshi",
+   "link": "https://cointelegraph.com/news/us-judge-cftc-stock-perpetual-coinbase-bitnomial-kalshi?utm_source=rss_feed&utm_medium=rss&utm_campaign=rss_partner_inbound",
+   "date": "2026-12-30T13:07:52+00:00"
+  },
+  {
+   "source": "Cointelegraph",
+   "title": "Would Bitcoin survive a zombie apocalypse? Big Questions",
+   "link": "https://cointelegraph.com/magazine/would-bitcoin-survive-a-zombie-apocalypse-big-questions?utm_source=rss_feed&utm_medium=rss&utm_campaign=rss_partner_inbound",
+   "date": "2026-12-30T13:03:00+00:00"
+  },
+  {
+   "source": "Cointelegraph",
+   "title": "Coinbase exec links another $1B in Bitcoin to Satoshi Nakamoto",
+   "link": "https://cointelegraph.com/news/satoshi-nakamoto-extra-20800-bitcoin?utm_source=rss_feed&utm_medium=rss&utm_campaign=rss_partner_inbound",
+   "date": "2026-12-30T11:44:23+00:00"
+  },
+  {
+   "source": "Cointelegraph",
+   "title": "Three ways crypto could deepen its ties with Wall Street in 2027",
+   "link": "https://cointelegraph.com/magazine/three-ways-crypto-deepen-ties-wall-street-2027?utm_source=rss_feed&utm_medium=rss&utm_campaign=rss_partner_inbound",
+   "date": "2026-12-30T11:00:00+00:00"
+  },
+  {
+   "source": "Cointelegraph",
+   "title": "Bitcoin buyers on Coinbase, Binance in focus as $50K breakout stays play",
+   "link": "https://cointelegraph.com/markets/bitcoin-buyers-coinbase-binance-focus-50k-breakout-in-play?utm_source=rss_feed&utm_medium=rss&utm_campaign=rss_partner_inbound",
+   "date": "2026-12-30T10:25:56+00:00"
+  },
+  {
+   "source": "Cointelegraph",
+   "title": "Bittensor stops producing blocks amid suspected crypto exploit",
+   "link": "https://cointelegraph.com/news/bittensor-halts-block-production-suspected-12m-exploit?utm_source=rss_feed&utm_medium=rss&utm_campaign=rss_partner_inbound",
+   "date": "2026-12-30T10:01:06+00:00"
+  },
+  {
+   "source": "Cointelegraph",
+   "title": "What EU crypto users need to know about the Jan. 1 tax deadline",
+   "link": "https://cointelegraph.com/news/eu-crypto-user-jan-1-dac8-tax-deadline?utm_source=rss_feed&utm_medium=rss&utm_campaign=rss_partner_inbound",
+   "date": "2026-12-30T08:09:35+00:00"
+  },
+  {
+   "source": "The Block",
+   "title": "Trump signs DEATH BETS Act, banning prediction market bets on war and assassination",
+   "link": "https://www.theblock.co/news/regulation/2026-12-30-trump-signs-death-bets-act-banning-prediction-market-bets-on-war-and-assassination-458058",
+   "date": "2026-12-30T19:13:50+00:00"
+  },
+  {
+   "source": "The Block",
+   "title": "The Trillion-Dollar Haircut",
+   "link": "https://www.theblock.co/newsletters/data-and-insights/2026-12-30-the-trillion-dollar-haircut-etf-carnage-456572",
+   "date": "2026-12-30T17:35:00+00:00"
+  },
+  {
+   "source": "The Block",
+   "title": "New York regulator aligns stablecoin rules with GENIUS Act ahead of January rollout",
+   "link": "https://www.theblock.co/news/regulation/2026-12-30-new-york-regulator-aligns-stablecoin-rules-with-genius-act-ahead-of-january-rollout-458052",
+   "date": "2026-12-30T17:22:18+00:00"
+  },
+  {
+   "source": "The Block",
+   "title": "Ethereum researcher says AI-assisted method beats standard attack on two elliptic curves, withholds details",
+   "link": "https://www.theblock.co/news/ecosystems/2026-12-30-ethereum-researcher-says-ai-assisted-method-beats-standard-attack-on-two-elliptic-curves-withholds-details-458042",
+   "date": "2026-12-30T15:40:48+00:00"
+  },
+  {
+   "source": "The Block",
+   "title": "Satoshi’s estimated Bitcoin fortune exceeds public trackers by $1 billion, Coinbase director says",
+   "link": "https://www.theblock.co/news/ecosystems/2026-12-30-satoshis-estimated-bitcoin-fortune-exceeds-public-trackers-by-1-billion-coinbase-director-says-458033",
+   "date": "2026-12-30T14:46:11+00:00"
+  },
+  {
+   "source": "The Block",
+   "title": "Crypto hack losses hit a record $9 billion in 2026, more than tripling 2025 levels: DefiLlama",
+   "link": "https://www.theblock.co/news/web3/2026-12-30-record-crypto-hack-in-2026-defillama-454701",
+   "date": "2026-12-30T09:01:02+00:00"
+  },
+  {
+   "source": "The Block",
+   "title": "Massachusetts judge holds firm, denies Kalshi’s bid to dismiss state’s sports betting lawsuit",
+   "link": "https://www.theblock.co/news/regulation/2026-12-29-massachusetts-judge-firm-denies-kalshis-bid-dismiss-states-sports-betting-lawsuit-458013",
+   "date": "2026-12-30T01:07:39+00:00"
+  },
+  {
+   "source": "The Block",
+   "title": "Judge halts CFTC approval of single-stock perpetual futures, says agency ‘acted unlawfully’",
+   "link": "https://www.theblock.co/news/regulation/2026-12-29-judge-halts-cftc-approval-single-stock-perpetual-futures-says-agency-acted-unlawfully-458004",
+   "date": "2026-12-29T18:54:26+00:00"
+  },
+  {
+   "source": "The Block",
+   "title": "Initia sunsets blockchain after losing $6.8 million in string of exploits, migrates token to Ethereum",
+   "link": "https://www.theblock.co/news/ecosystems/2026-12-29-initia-sunsets-blockchain-losing-6-8-million-string-exploits-migrates-token-ethereum-457994",
+   "date": "2026-12-29T16:17:58+00:00"
+  },
+  {
+   "source": "The Block",
+   "title": "Artemis shuts down crypto business following acquisition by Token Terminal",
+   "link": "https://www.theblock.co/news/business/2026-12-29-artemis-shuts-down-crypto-business-457964",
+   "date": "2026-12-29T09:17:57+00:00"
+  },
+  {
+   "source": "The Block",
+   "title": "South Korea to ease restrictions to promote blockchain adoption among financial institutions",
+   "link": "https://www.theblock.co/news/regulation/2026-12-29-south-korea-ease-regulations-promote-blockchain-457955",
+   "date": "2026-12-29T08:12:31+00:00"
+  },
+  {
+   "source": "The Block",
+   "title": "Putin signs law imposing up to five years in prison for illegal crypto mining",
+   "link": "https://www.theblock.co/news/regulation/2026-12-28-putin-signs-law-illegal-crypto-mining-457944",
+   "date": "2026-12-29T04:36:52+00:00"
+  },
+  {
+   "source": "The Block",
+   "title": "Vietnam grants SCEX its first crypto exchange license as regulated market takes shape",
+   "link": "https://www.theblock.co/news/regulation/2026-12-28-vietnam-grants-scex-first-crypto-exchange-license-regulated-market-takes-shape-457936",
+   "date": "2026-12-28T18:45:16+00:00"
+  },
+  {
+   "source": "The Block",
+   "title": "Strategy skips bitcoin purchases, spends $243 million on STRC buyback as Strive adds 94 BTC",
+   "link": "https://www.theblock.co/news/markets/2026-12-28-strategy-skips-bitcoin-purchases-spends-243-million-strc-buyback-strive-adds-94-btc-457923",
+   "date": "2026-12-28T15:58:28+00:00"
+  },
+  {
+   "source": "The Block",
+   "title": "South Korea unveils post-quantum cryptography plans for financial and crypto sectors",
+   "link": "https://www.theblock.co/news/regulation/2026-12-28-south-korea-post-quantum-cryptography-plans-457910",
+   "date": "2026-12-28T09:51:23+00:00"
+  },
+  {
+   "source": "Decrypt",
+   "title": "Meta’s AI Chief Apologizes After Leaked Audio Reveals What He Thinks of Human Workers",
+   "link": "https://decrypt.co/385846/meta-ai-chief-apologizes-leaked-audio-reveals",
+   "date": "2026-12-30T20:56:52+00:00"
+  },
+  {
+   "source": "Decrypt",
+   "title": "An Anonymous GitHub User May Have Solved One of Math’s Biggest Problems With Claude",
+   "link": "https://decrypt.co/385827/anonymous-github-user-solved-math-biggest-problems-claude",
+   "date": "2026-12-30T18:46:04+00:00"
+  },
+  {
+   "source": "Decrypt",
+   "title": "SpaceX Stock Sinks After Musk’s Engineers Get Caught Secretly Using Claude to Train Grok",
+   "link": "https://decrypt.co/385814/spacex-stock-sinks-musk-engineers-secretly-using-claude-train-grok",
+   "date": "2026-12-30T17:46:32+00:00"
+  },
+  {
+   "source": "Decrypt",
+   "title": "21Shares Is Closing Its Dogecoin, Ethereum and Solana ETFs",
+   "link": "https://decrypt.co/385812/21shares-closing-dogecoin-ethereum-solana-etfs",
+   "date": "2026-12-30T17:01:02+00:00"
+  },
+  {
+   "source": "Decrypt",
+   "title": "Coinbase Confirms Christmas Day Hack Cost It $87.5 Million, Blames It on Solana Deposit Bug in Its Software",
+   "link": "https://decrypt.co/385809/coinbase-hack-cost-87-5-million-solana-bug",
+   "date": "2026-12-30T16:36:58+00:00"
+  },
+  {
+   "source": "Decrypt",
+   "title": "The Year in Crypto ETFs 2026: Wall Street Built More Doors as Investors Headed for the Exits",
+   "link": "https://decrypt.co/385785/year-crypto-etfs-2026-wall-street-built-more-doors-investors-head-exits",
+   "date": "2026-12-30T11:01:03+00:00"
+  },
+  {
+   "source": "Decrypt",
+   "title": "Coinbase Hacker Prepped for 19 Months, Stole $87 Million, Analysts Say",
+   "link": "https://decrypt.co/385765/coinbase-hacker-19-months-preparations-estimates-loss",
+   "date": "2026-12-29T21:36:03+00:00"
+  },
+  {
+   "source": "Decrypt",
+   "title": "FBI Investigates Hack That Stole Code From Google’s Most Powerful AI Model",
+   "link": "https://decrypt.co/385781/fbi-investigates-hack-stole-code-google-most-powerful-ai-model",
+   "date": "2026-12-29T20:34:57+00:00"
+  },
+  {
+   "source": "Decrypt",
+   "title": "CFTC Overstepped in Approving Stock Perps, Judge Rules, Halting Kalshi and Coinbase Bets",
+   "link": "https://decrypt.co/385762/cftc-overstepped-approving-stock-perps-kalshi-coinbase",
+   "date": "2026-12-29T20:08:10+00:00"
+  },
+  {
+   "source": "Decrypt",
+   "title": "One of the World's Top Bitcoin Mining Nations Is Now Mining for the State",
+   "link": "https://decrypt.co/385760/kazakhstan-bitcoin-mining-state-crypto-reserve",
+   "date": "2026-12-29T19:16:03+00:00"
+  },
+  {
+   "source": "Decrypt",
+   "title": "Would You Let an AI Agent Trade Without Asking? One in Eight Brits Say Yes",
+   "link": "https://decrypt.co/385758/fca-uk-adults-ai-agents-invest-without-approving-trade",
+   "date": "2026-12-29T18:31:02+00:00"
+  },
+  {
+   "source": "Decrypt",
+   "title": "Anthropic Admits 'Spyware' in Claude Desktop Was on Your Smartphone Too",
+   "link": "https://decrypt.co/385755/anthropic-spyware-claude-desktop-smartphone-too",
+   "date": "2026-12-29T17:30:20+00:00"
+  },
+  {
+   "source": "Decrypt",
+   "title": "Bitmine Leans on Buybacks, Yield as Ethereum Buying Streak Ends After 76 Weeks",
+   "link": "https://decrypt.co/385752/bitmine-buybacks-yield-ethereum-buying-streak-ends",
+   "date": "2026-12-29T16:34:37+00:00"
+  },
+  {
+   "source": "Decrypt",
+   "title": "The Year in Crypto Policy 2026: Clarity Act Stalls as Washington Braces for Change",
+   "link": "https://decrypt.co/384816/the-year-in-crypto-policy-2026-clarity-act-stalls-as-washington-braces-for-change",
+   "date": "2026-12-29T12:01:46+00:00"
+  },
+  {
+   "source": "Decrypt",
+   "title": "Who Are Lazarus Group and TraderTraitor? Inside North Korea's Hacking Groups",
+   "link": "https://decrypt.co/resources/who-are-lazarus-group-and-tradertraitor-inside-north-koreas-hacking-groups",
+   "date": "2026-12-29T12:01:04+00:00"
+  },
+  {
+   "source": "CNBC",
+   "title": "Fed officials see more rate hikes ahead, with some open to bigger moves, minutes show",
+   "link": "https://www.cnbc.com/2026/12/30/fed-officials-see-more-rate-hikes-ahead-with-some-open-to-bigger-moves-minutes-show.html",
+   "date": "2026-12-30T19:43:41+00:00"
+  },
+  {
+   "source": "CNBC",
+   "title": "Restaurant bankruptcies hit record high in 2026",
+   "link": "https://www.cnbc.com/2026/12/30/restaurant-bankruptcies-2026.html",
+   "date": "2026-12-30T17:39:28+00:00"
+  },
+  {
+   "source": "CNBC",
+   "title": "Google says the Gemini hack was material. It hasn’t said why",
+   "link": "https://www.cnbc.com/2026/12/30/google-says-the-gemini-hack-was-material-it-hasnt-said-why.html",
+   "date": "2026-12-30T18:24:15+00:00"
+  },
+  {
+   "source": "CNBC",
+   "title": "Prediction market traders are split on rate outlook for 2027",
+   "link": "https://www.cnbc.com/2026/12/30/prediction-market-traders-are-split-on-rate-outlook-for-2027.html",
+   "date": "2026-12-30T19:47:49+00:00"
+  },
+  {
+   "source": "CNBC",
+   "title": "How Trump is wielding Venezuela's oil to push for regime change in Cuba",
+   "link": "https://www.cnbc.com/2026/12/30/trump-cuba-attack-venezuela-oil.html",
+   "date": "2026-12-30T16:35:48+00:00"
+  },
+  {
+   "source": "CNBC",
+   "title": "The market is shifting away from growth stocks. Here's what to watch in 2027",
+   "link": "https://www.cnbc.com/2026/12/30/the-market-is-shifting-away-from-growth-stocks-heres-what-to-watch-in-2027.html",
+   "date": "2026-12-30T18:00:01+00:00"
+  },
+  {
+   "source": "CNBC",
+   "title": "Bombshell court ruling takes down one of crypto’s hottest trades",
+   "link": "https://www.cnbc.com/2026/12/30/bombshell-court-ruling-takes-down-one-of-cryptos-hottest-trades.html",
+   "date": "2026-12-30T13:25:09+00:00"
+  },
+  {
+   "source": "CNBC",
+   "title": "Stocks making the biggest moves Wednesday: SpaceX, Okta, United Airlines, Snap & more",
+   "link": "https://www.cnbc.com/2026/12/30/stocks-moving-the-most-today-live-updates.html",
+   "date": "2026-12-30T17:51:39+00:00"
+  },
+  {
+   "source": "CNBC",
+   "title": "Trump's Cuba strikes raise stakes for Rubio in 2028",
+   "link": "https://www.cnbc.com/2026/12/30/trump-cuba-rubio-vance-2028-republican-megadonors.html",
+   "date": "2026-12-30T13:48:53+00:00"
+  },
+  {
+   "source": "CNBC",
+   "title": "Snap agrees to pay up to $500 million in settlement with state AGs over child social media use",
+   "link": "https://www.cnbc.com/2026/12/30/snap-to-pay-up-to-500-million-in-settlement-child-social-media-use.html",
+   "date": "2026-12-30T21:02:40+00:00"
+  },
+  {
+   "source": "CNBC",
+   "title": "Trump says patience with 'Cuban dictatorship is not unlimited' as UN chief condemns American strikes",
+   "link": "https://www.cnbc.com/2026/12/30/us-cuba-attack-trump-un.html",
+   "date": "2026-12-30T16:39:00+00:00"
+  },
+  {
+   "source": "CNBC",
+   "title": "The boldest bitcoin predictions for 2027 are in — from $25,000 to $150,000",
+   "link": "https://www.cnbc.com/2026/12/30/bitcoin-price-predictions-2027.html",
+   "date": "2026-12-30T06:44:35+00:00"
+  },
+  {
+   "source": "CNBC",
+   "title": "Kering CEO de Meo apologizes after calling Gucci's top clients 'crazies'",
+   "link": "https://www.cnbc.com/2026/12/30/kering-ceo-de-meo-apologizes-after-calling-guccis-top-clients-crazies.html",
+   "date": "2026-12-30T16:18:18+00:00"
+  },
+  {
+   "source": "CNBC",
+   "title": "In-person career fairs in the age of AI: Why college kids will wait hours to talk to a human",
+   "link": "https://www.cnbc.com/make-it/2026/12/30/gen-z-college-career-fairs.html",
+   "date": "2026-12-30T18:14:38+00:00"
+  },
+  {
+   "source": "CNBC",
+   "title": "NRG Energy to build $3.2 billion Texas plant under 15-year AI hyperscaler deal",
+   "link": "https://www.cnbc.com/2026/12/30/nrg-energy-to-build-3point2-billion-texas-plant-under-15-year-ai-hyperscaler-deal.html",
+   "date": "2026-12-30T14:09:48+00:00"
+  },
+  {
+   "source": "CNBC Economy",
+   "title": "From a Kospi boom to K-pop AI: How the technology reshaped South Korea in 2026",
+   "link": "https://www.cnbc.com/2026/12/24/south-korea-ai-boom-2026.html",
+   "date": "2026-12-28T03:51:54+00:00"
+  },
+  {
+   "source": "CNBC Economy",
+   "title": "Core inflation accelerated to a three-year high, Fed’s preferred measure shows",
+   "link": "https://www.cnbc.com/2026/12/23/pce-inflation-november.html",
+   "date": "2026-12-23T15:16:06+00:00"
+  },
+  {
+   "source": "CNBC Economy",
+   "title": "Japan’s megabanks are betting billions on India’s credit boom",
+   "link": "https://www.cnbc.com/2026/12/23/japan-bank-india-economy-invest.html",
+   "date": "2026-12-28T02:01:54+00:00"
+  },
+  {
+   "source": "CNBC Economy",
+   "title": "China's record-low bond yields are stoking worries of a Japan-style stagnation",
+   "link": "https://www.cnbc.com/2026/12/22/china-bonds-record-low-stagnation-japan.html",
+   "date": "2026-12-22T02:48:32+00:00"
+  },
+  {
+   "source": "CNBC Economy",
+   "title": "Japan raises rates to fresh 31-year high as core inflation surges to highest in a year",
+   "link": "https://www.cnbc.com/2026/12/18/japan-november-inflation-boj-rates.html",
+   "date": "2026-12-18T03:58:03+00:00"
+  },
+  {
+   "source": "CNBC Economy",
+   "title": "European Central Bank follows Fed with rate hike after surprise UK hold",
+   "link": "https://www.cnbc.com/2026/12/17/boe-ecb-fed-interest-rates.html",
+   "date": "2026-12-17T15:09:51+00:00"
+  },
+  {
+   "source": "CNBC Economy",
+   "title": "Modi’s mega trade deals could turn India into a $2 trillion export powerhouse",
+   "link": "https://www.cnbc.com/2026/12/17/us-india-eu-trade-deal-modi.html",
+   "date": "2026-12-17T08:56:23+00:00"
+  },
+  {
+   "source": "CNBC Economy",
+   "title": "Singapore non-oil exports growth plunges in November, missing expectations by a wide margin",
+   "link": "https://www.cnbc.com/2026/12/17/singapore-nodx-exports-trade.html",
+   "date": "2026-12-17T03:52:12+00:00"
+  },
+  {
+   "source": "CNBC Economy",
+   "title": "Europe’s major central banks poised to follow the Fed with year-end rate hikes",
+   "link": "https://www.cnbc.com/2026/12/16/bank-of-england-ecb-interest-rate-decisions-december-2026.html",
+   "date": "2026-12-17T00:01:01+00:00"
+  },
+  {
+   "source": "CNBC Economy",
+   "title": "Japan exports growth in November sharply misses estimates, imports overshoot expectations",
+   "link": "https://www.cnbc.com/2026/12/16/japan-exports-april-trade.html",
+   "date": "2026-12-16T01:30:39+00:00"
+  },
+  {
+   "source": "CNBC Economy",
+   "title": "The economy isn't doing Main Street many favors",
+   "link": "https://www.cnbc.com/2026/12/15/us-economic-growth-wages-small-business.html",
+   "date": "2026-12-15T17:00:32+00:00"
+  },
+  {
+   "source": "CNBC Economy",
+   "title": "Wholesale prices fell 0.1% in November, but core excluding food and energy rose 0.4%",
+   "link": "https://www.cnbc.com/2026/12/15/wholesale-prices-fell-0point1percent-in-november-but-core-excluding-food-and-energy-rose-0point4percent.html",
+   "date": "2026-12-15T15:45:12+00:00"
+  },
+  {
+   "source": "CNBC Economy",
+   "title": "China's economy shows continued weakness in November as key economic indicators disappoint",
+   "link": "https://www.cnbc.com/2026/12/15/china-economy-retail-sales-november.html",
+   "date": "2026-12-15T03:30:00+00:00"
+  },
+  {
+   "source": "CNBC Economy",
+   "title": "India’s retail inflation jumps to 6.17% in November, undershooting forecasts",
+   "link": "https://www.cnbc.com/2026/12/14/india-inflation-november-food-oil.html",
+   "date": "2026-12-14T11:07:32+00:00"
+  },
+  {
+   "source": "CNBC Economy",
+   "title": "Last-minute revelation in Lisa Cook hearing: There’s no DOJ case against her",
+   "link": "https://www.cnbc.com/2026/12/14/lisa-cook-kevin-hassett-doj-investigation-fed.html",
+   "date": "2026-12-14T14:21:00+00:00"
+  },
+  {
+   "source": "Rezerwa Federalna",
+   "title": "Minutes of the Federal Open Market Committee, December 8-9, 2026",
+   "link": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261230a.htm",
+   "date": "2026-12-30T19:00:00+00:00"
+  },
+  {
+   "source": "Rezerwa Federalna",
+   "title": "Agencies release annual asset-size thresholds under Community Reinvestment Act regulations",
+   "link": "https://www.federalreserve.gov/newsevents/pressreleases/bcreg20261229a.htm",
+   "date": "2026-12-29T19:00:00+00:00"
+  },
+  {
+   "source": "Rezerwa Federalna",
+   "title": "Federal Reserve Board announces that its additional capital requirement for the largest and most complex banks will be maintained at 2026 levels through December 31, 2027, until its final rule revising the requirement takes effect",
+   "link": "https://www.federalreserve.gov/newsevents/pressreleases/bcreg20261221a.htm",
+   "date": "2026-12-21T21:00:00+00:00"
+  },
+  {
+   "source": "Rezerwa Federalna",
+   "title": "Federal Reserve Board invites comment on proposal to update more than 20 fixed-dollar thresholds across its banking regulations to reflect changes in the economy",
+   "link": "https://www.federalreserve.gov/newsevents/pressreleases/bcreg20261217a.htm",
+   "date": "2026-12-17T20:30:00+00:00"
+  },
+  {
+   "source": "Rezerwa Federalna",
+   "title": "Federal Reserve Board issues enforcement action with former employee of Heritage State Bank",
+   "link": "https://www.federalreserve.gov/newsevents/pressreleases/enforcement20261217a.htm",
+   "date": "2026-12-17T16:00:00+00:00"
+  },
+  {
+   "source": "Rezerwa Federalna",
+   "title": "Federal Reserve Board announces termination of enforcement action with Peoples-Marion Bancorp, Inc. and The Peoples Bank",
+   "link": "https://www.federalreserve.gov/newsevents/pressreleases/enforcement20261217b.htm",
+   "date": "2026-12-17T16:00:00+00:00"
+  },
+  {
+   "source": "Rezerwa Federalna",
+   "title": "Federal Reserve Board issues enforcement actions with former employee of BancFirst, former employee of Bank of Hawaii, and former employee of Frost Bank",
+   "link": "https://www.federalreserve.gov/newsevents/pressreleases/enforcement20261211a.htm",
+   "date": "2026-12-11T16:00:00+00:00"
+  },
+  {
+   "source": "Rezerwa Federalna",
+   "title": "Agencies issue final rules to modernize the regulatory capital framework and maintain the strength of the banking system",
+   "link": "https://www.federalreserve.gov/newsevents/pressreleases/bcreg20261210a.htm",
+   "date": "2026-12-10T16:45:00+00:00"
+  },
+  {
+   "source": "Rezerwa Federalna",
+   "title": "Federal Reserve issues FOMC statement",
+   "link": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261209a.htm",
+   "date": "2026-12-09T19:00:00+00:00"
+  },
+  {
+   "source": "Rezerwa Federalna",
+   "title": "Federal Reserve Board and Federal Open Market Committee release economic projections from the December 8-9 FOMC meeting",
+   "link": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261209b.htm",
+   "date": "2026-12-09T19:00:00+00:00"
+  },
+  {
+   "source": "Rezerwa Federalna",
+   "title": "Federal Reserve Board announces approval of application by First Bancorp",
+   "link": "https://www.federalreserve.gov/newsevents/pressreleases/orders20261204a.htm",
+   "date": "2026-12-04T21:30:00+00:00"
+  },
+  {
+   "source": "Rezerwa Federalna",
+   "title": "Federal Reserve Board finalizes rule that will allow U.S. banks and credit unions to use intermediaries to transfer funds through the FedNow® Service, the Federal Reserve’s instant payments infrastructure",
+   "link": "https://www.federalreserve.gov/newsevents/pressreleases/other20261201a.htm",
+   "date": "2026-12-01T21:00:00+00:00"
+  },
+  {
+   "source": "Rezerwa Federalna",
+   "title": "Agencies announce dollar thresholds for smaller loan exemption from appraisal requirements for higher-priced mortgage loans",
+   "link": "https://www.federalreserve.gov/newsevents/pressreleases/bcreg20261125a.htm",
+   "date": "2026-11-25T20:00:00+00:00"
+  },
+  {
+   "source": "Rezerwa Federalna",
+   "title": "Agencies announce dollar thresholds for applicability of truth in lending and consumer leasing rules for consumer credit and lease transactions",
+   "link": "https://www.federalreserve.gov/newsevents/pressreleases/bcreg20261125b.htm",
+   "date": "2026-11-25T20:00:00+00:00"
+  },
+  {
+   "source": "Rezerwa Federalna",
+   "title": "Minutes of the Board's discount rate meetings on October 19 and October 28, 2026",
+   "link": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261124a.htm",
+   "date": "2026-11-24T19:00:00+00:00"
+  }
+ ]
+}
