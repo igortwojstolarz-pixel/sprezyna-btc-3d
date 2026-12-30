@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 
-OUT = pathlib.Path(__file__).resolve().parent.parent / "data" / "macro.json"
+OUT = pathlib.Path(os.environ.get("MACRO_OUT") or pathlib.Path(__file__).resolve().parent.parent / "data" / "macro.json")
 CALENDAR = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 FEEDS = {
     "Cointelegraph": "https://cointelegraph.com/rss",
