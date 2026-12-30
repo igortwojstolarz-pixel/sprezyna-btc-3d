@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Instaluje bota na Ubuntu lub Debianie. Ponowne uruchomienie aktualizuje kod i zostawia konto bez zmian.
+# Opcje (zmienne): ADDR=adres.domeny  SIM=1 (symulacja)  SRC=/katalog (kod z dysku zamiast z GitHuba)
+set -euo pipefail
+REPO=igortwojstolarz-pixel/sprezyna-btc-3d
+APP=/opt/sprezyna
+SIM=${SIM:-0}
+SRC=${SRC:-}
+ADDR=${ADDR:-}
+
+step() { printf '\n== %s\n' "$*"; }
+die() { printf '\nBŁĄD: %s\n' "$*" >&2; exit 1; }
+
+main() {
+  [ "$(id -u)" = 0 ] || die "Uruchom przez sudo."
+  command -v apt-get >/dev/null || die "Potrzebny jest Ubuntu albo Debian."
+  command -v systemctl >/dev/null || die "Ten serwer nie ma systemd."
+  case "$(uname -m)" in x86_64) ARCH=x64 ;; aarch64) ARCH=arm64 ;; *) die "Nieobsługiwany procesor $(uname -m)." ;; esac
+
+  export DEBIAN_FRONTEND=noninteractive
+  step "Pakiety systemowe"
+  if command -v cloud-init >/dev/null; then timeout 300 cloud-init status --wait >/dev/null 2>&1 || true; fi
+  apt-get -o DPkg::Lock::Timeout=300 update -qq
+  apt-get -o DPkg::Lock::Timeout=300 install -y -qq curl ca-certificates xz-utils python3 >/dev/null
+
+  if [ "$SIM" != 1 ]; then
+    step "Czy Binance odpowiada z tego serwera"
+    code=$(curl -s -o /dev/null -m 15 -w '%{http_code}' https://fapi.binance.com/fapi/v1/time || true)
+    [ "$code" = 200 ] || die "Binance odpowiedział kodem $code (451 lub 403 oznacza blokadę tej lokalizacji). Nic nie zainstalowałem poza pakietami. Zmień lokalizację serwera."
+    echo "Tak."
+  fi
+
+  step "Node.js"
+  mkdir -p "$APP"
+  tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+  base=https://nodejs.org/dist/latest-v24.x
+  curl -fsSL "$base/SHASUMS256.txt" -o "$tmp/sums"
+  name=$(grep -o "node-v[0-9.]*-linux-$ARCH.tar.xz" "$tmp/sums" | head -n1)
+  [ -n "$name" ] || die "Nie znalazłem Node.js dla $ARCH."
+  if [ "$(cat "$APP/node/.name" 2>/dev/null || true)" != "$name" ]; then
+    curl -fsSL "$base/$name" -o "$tmp/$name"
+    (cd "$tmp" && grep " $name\$" sums | sha256sum -c --quiet -) || die "Suma kontrolna Node.js się nie zgadza."
+    mkdir "$tmp/node" && tar -xJf "$tmp/$name" -C "$tmp/node" --strip-components=1
+    echo "$name" > "$tmp/node/.name"
+    rm -rf "$APP/node"; mv "$tmp/node" "$APP/node"
+  fi
+  "$APP/node/bin/node" --version
+
+  step "Kod bota"
+  mkdir "$tmp/app"
+  if [ -n "$SRC" ]; then cp -r "$SRC/js" "$SRC/server" "$SRC/tools" "$SRC/package.json" "$tmp/app/"
+  else curl -fsSL "https://codeload.github.com/$REPO/tar.gz/refs/heads/main" | tar -xz -C "$tmp/app" --strip-components=1; fi
+  [ -f "$tmp/app/server/server.js" ] || die "Pobrany kod jest niekompletny."
+  chown -R root:root "$tmp/app" "$APP/node"; chmod -R u=rwX,go=rX "$tmp/app" "$APP/node"; chmod 755 "$APP"
+  rm -rf "$APP/app.old"; [ ! -d "$APP/app" ] || mv "$APP/app" "$APP/app.old"
+  mv "$tmp/app" "$APP/app"
+
+  [ -f /etc/sprezyna.env ] || cat > /etc/sprezyna.env <<'EOF'
+# Ustawienia bota. Po zmianie: sudo systemctl restart sprezyna
+# Wymagana ocena wybicia, od 40 do 90
+PASS_SCORE=62
+# Ryzyko na transakcję w procentach wirtualnego konta, od 0.1 do 2
+RISK_PCT=0.5
+EOF
+
+  step "Usługa"
+  cat > /etc/systemd/system/sprezyna.service <<EOF
+[Unit]
+Description=Sprezyna, bot BTC na papierze
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=$APP/node/bin/node --max-old-space-size=300 $APP/app/server/server.js
+EnvironmentFile=/etc/sprezyna.env
+Environment=SIM=$SIM SIM_BAR_MS=${SIM_BAR_MS:-7000} SITE=https://${REPO%%/*}.github.io/${REPO##*/}/
+Restart=always
+RestartSec=10
+DynamicUser=yes
+StateDirectory=sprezyna
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+MemoryMax=700M
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload
+  systemctl enable -q sprezyna
+  systemctl restart sprezyna
+  wait_for http://127.0.0.1:8787/state || { journalctl -u sprezyna -n 30 --no-pager; die "Bot nie wystartował."; }
+  echo "Działa."
+
+  step "Adres HTTPS"
+  if [ -z "$ADDR" ]; then
+    ip=$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+    # Nazwa od dostawcy, jeśli wskazuje na ten serwer. W przeciwnym razie darmowa nazwa sslip.io.
+    name=$(getent hosts "$ip" | awk '{print $2; exit}' || true)
+    case "$name" in *.*) [ "$(getent ahostsv4 "$name" | awk '{print $1; exit}')" = "$ip" ] && ADDR=$name ;; esac
+    [ -n "$ADDR" ] || ADDR="${ip//./-}.sslip.io"
+  fi
+  apt-get -o DPkg::Lock::Timeout=300 install -y -qq caddy >/dev/null
+  if [ -f /etc/caddy/Caddyfile ] && ! grep -q '^# sprezyna' /etc/caddy/Caddyfile; then cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.przed-sprezyna; fi
+  cat > /etc/caddy/Caddyfile <<EOF
+# sprezyna
+$ADDR {
+	encode gzip
+	reverse_proxy 127.0.0.1:8787
+}
+EOF
+  if command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; fi
+  systemctl enable -q caddy
+  systemctl restart caddy
+  if wait_for "https://$ADDR/state" ${CURL_OPTS:-}; then
+    printf '\nGOTOWE. Adres bota: https://%s\nPodaj ten adres, żeby podłączyć stronę.\n' "$ADDR"
+  else
+    journalctl -u caddy -n 15 --no-pager
+    die "Bot działa, ale adres https://$ADDR nie odpowiada. Sprawdź, czy porty 80 i 443 są otwarte."
+  fi
+}
+
+wait_for() { for _ in $(seq 45); do curl -fsS -m 5 -o /dev/null "$@" 2>/dev/null && return 0; sleep 2; done; return 1; }
+
+main
