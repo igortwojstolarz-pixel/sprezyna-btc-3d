@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sprężyna: bot BTC 5 min w 3D</title>
+<meta name="description" content="Bot na papierze, który na żywo wykrywa konsolidacje BTC, sprawdza wybicia i pokazuje wszystko w 3D.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2314212e'/><rect x='5' y='11' width='17' height='10' fill='%23e8a800'/><path d='M22 16V6h5' stroke='%23fff' stroke-width='3' fill='none'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..110,400..750&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"}}</script>
+</head>
+<body>
+<header>
+  <div class="brand"><strong>Sprężyna</strong><span>BTC, 5 min, konto na papierze</span></div>
+  <div class="quote"><b id="price">Łączę…</b><span id="chg"></span></div>
+  <div class="equity"><b id="equity"></b><span id="equityNote"></span></div>
+  <div class="links"><span id="conn" class="conn">łączę</span><button id="bSim">Symulacja</button><button id="bInfo">Jak to działa</button><button id="bSet">Ustawienia</button></div>
+</header>
+<p id="simBanner" class="sim" hidden>Symulacja: ceny, zlecenia i wynik są wymyślone. Pokazuje w około 2 minuty wszystkie etapy pracy bota. <a href="./">Wróć do danych na żywo</a></p>
+
+<main>
+  <section class="now" aria-live="polite">
+    <ol id="steps"></ol>
+    <h1 id="headline">Wczytuję rynek</h1>
+    <p id="story">Pobieram świece, arkusz zleceń i open interest z Binance Futures.</p>
+  </section>
+
+  <section id="stage" aria-label="Widok 3D rynku">
+    <div class="views" id="views" role="group" aria-label="Ustawienie kamery"></div>
+    <div id="tip" hidden></div>
+  </section>
+
+  <aside id="side">
+    <section id="secBreak" hidden><h2>Test wybicia <em id="brkScore"></em></h2><p id="brkNote" class="note"></p><div id="tests" class="rows"></div></section>
+    <section id="secPos" hidden><h2>Otwarta pozycja <em id="posPnl"></em></h2><dl id="posFacts"></dl></section>
+    <section><h2><i style="--c:#e8a800"></i><span id="rngTitle">Konsolidacja</span> <em id="rngScore"></em></h2><p id="rngNote" class="note"></p><dl id="rngFacts"></dl><div id="criteria" class="rows"></div></section>
+    <section><h2><i style="--c:linear-gradient(90deg,#0a7f78 50%,#d8492b 50%)"></i>Order flow</h2><p id="flowNote" class="note"></p>
+      <div class="split" aria-hidden="true"><span id="splitBuy"></span></div><dl id="flowFacts"></dl></section>
+    <section><h2><i style="--c:#4b4fc4"></i>Open interest</h2><p id="oiNote" class="note"></p><dl id="oiFacts"></dl></section>
+    <section><h2><i style="--c:#a1368a"></i>Makro</h2><p id="macroNote" class="note"></p><ul id="events"></ul><h3>Nagłówki, które mogą ruszyć BTC</h3><ul id="news"></ul></section>
+  </aside>
+
+  <section class="dock">
+    <div><h2>Dziennik bota</h2><ol id="log"></ol></div>
+    <div><h2>Zamknięte transakcje <em id="stats"></em></h2><div class="tablewrap"><table id="trades"></table></div></div>
+  </section>
+</main>
+
+<dialog id="dlgInfo"><form method="dialog"><button aria-label="Zamknij">Zamknij</button></form><div id="infoBody"></div></dialog>
+<dialog id="dlgSet"><form method="dialog"><button aria-label="Zamknij">Zamknij</button></form>
+  <h2>Ustawienia</h2>
+  <label>Wymagana ocena wybicia <output id="oPass"></output><input type="range" id="iPass" min="40" max="90" step="1"></label>
+  <p class="note">Wyżej: mniej transakcji, ostrzejszy filtr. Domyślnie 62.</p>
+  <label>Ryzyko na transakcję <output id="oRisk"></output><input type="range" id="iRisk" min="0.1" max="2" step="0.1"></label>
+  <p class="note">Tyle procent wirtualnego konta tracisz, gdy zadziała stop (z prowizją).</p>
+  <button id="bReset" class="danger">Wyzeruj konto na papierze</button>
+</dialog>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
