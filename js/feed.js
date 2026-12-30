@@ -195,17 +195,18 @@ export class LiveFeed {
   }
   async syncBook() {
     if (this.syncing) return; this.syncing = true;
+    const m = this.m, wait = ms => new Promise(r => setTimeout(r, ms));
     try {
-      const s = await get(`/fapi/v1/depth?symbol=${SYM}&limit=1000`), m = this.m;
+      const s = await get(`/fapi/v1/depth?symbol=${SYM}&limit=1000`);
       m.bids = new Map(s.bids.map(([p, q]) => [+p, +q])); m.asks = new Map(s.asks.map(([p, q]) => [+p, +q])); m.best = null;
-      const q = this.buf.filter(d => d.u >= s.lastUpdateId);
-      if (q.length && q[0].U > s.lastUpdateId) throw new Error('luka w arkuszu'); // migawka starsza niż bufor
-      this.lastU = q.length ? q[0].pu : s.lastUpdateId;
-      let ok = true;
-      for (const d of q) { if (d.pu !== this.lastU) { ok = false; break; } this.applyDepth(d); }
-      if (!q.length || !ok) throw new Error('czekam na ciągłość');
-      this.buf = []; this.synced = true; m.bookReady = true;
-    } catch { await new Promise(r => setTimeout(r, 400)); }
+      m.bookReady = true; this.bookAt = Date.now(); // migawka jest świeża, więc od razu ją widać
+      // Migawka zwykle wyprzedza strumień: czekamy, aż zmiany ją dogonią.
+      let q = []; for (let i = 0; i < 50 && !(q = this.buf.filter(d => d.u >= s.lastUpdateId)).length; i++) await wait(100);
+      if (!q.length || q[0].U > s.lastUpdateId) throw new Error('brak ciągłości z migawką');
+      this.lastU = q[0].pu;
+      for (const d of q) { if (d.pu !== this.lastU) throw new Error('luka w strumieniu'); this.applyDepth(d); }
+      this.buf = []; this.synced = true;
+    } catch { await wait(400); }
     this.syncing = false;
   }
   // Tryb zapasowy: gdy strumień nie działa, te same dane przychodzą zwykłymi zapytaniami.
