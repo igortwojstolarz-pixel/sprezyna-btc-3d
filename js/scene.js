@@ -1,0 +1,294 @@
+// Scena 3D. Oś X to czas (1 jednostka = świeca 5 min, x=0 to teraz), Y to cena, Z to warstwy danych.
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { BAR, CFG, delta, clamp, volumeProfile } from './detector.js';
+import { px, big, btc, num, hm, pct } from './format.js';
+
+export const COL = { buy: '#0a7f78', sell: '#d8492b', range: '#e8a800', oi: '#4b4fc4', cvd: '#2b3a4a', macro: '#a1368a', ink: '#14212e', fog: '#d9e1e8', floor: '#cbd5de', mute: '#8b9aa8' };
+const BARS = 84, H = 27, FLOOR = -19, BOOK_X = 20, BINS = 46, SLICES = 20, FOV = 32;
+const Z = { delta: 6, cvd: 11, oi: 16, wall: -7 };
+const col = c => new THREE.Color(c);
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+export class Scene {
+  constructor(host, market, bot, macro) {
+    Object.assign(this, { host, m: market, bot, macro });
+    const r = this.r = new THREE.WebGLRenderer({ antialias: true });
+    r.setPixelRatio(Math.min(devicePixelRatio, 1.75)); r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.toneMapping = THREE.NoToneMapping;
+    this.lr = new CSS2DRenderer(); this.lr.domElement.className = 'labels';
+    host.append(r.domElement, this.lr.domElement);
+    const s = this.s = new THREE.Scene(); s.background = col(COL.fog); s.fog = new THREE.Fog(COL.fog, 170, 420);
+    this.cam = new THREE.PerspectiveCamera(FOV, 1, 1, 900);
+    this.ctl = new OrbitControls(this.cam, r.domElement); this.ctl.enableDamping = true; this.ctl.maxPolarAngle = Math.PI * 0.56; this.ctl.minDistance = 18; this.ctl.maxDistance = 330;
+    this.ctl.addEventListener('start', () => { this.fly = null; if (this.auto) { this.auto = false; this.onview?.(); } });
+
+    s.add(new THREE.HemisphereLight(0xffffff, 0xb9c6d2, 2.1));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.9); sun.position.set(-50, 85, 70); sun.target.position.set(-28, -8, 0); sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -75, right: 75, top: 60, bottom: -60, near: 10, far: 260 }); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.05; sun.shadow.radius = 5;
+    s.add(sun, sun.target);
+
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshLambertMaterial({ color: COL.floor }));
+    floor.rotation.x = -Math.PI / 2; floor.position.y = FLOOR; floor.receiveShadow = true; s.add(floor);
+
+    const box = new THREE.BoxGeometry(1, 1, 1);
+    const inst = (n, opt = {}, geo = box) => {
+      const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: 0xffffff, ...opt }), n);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.setColorAt(0, col('#fff')); mesh.frustumCulled = false; mesh.count = 0;
+      mesh.castShadow = !opt.transparent; mesh.receiveShadow = !opt.transparent; s.add(mesh); return mesh;
+    };
+    this.bodies = inst(BARS + 2); this.wicks = inst(BARS + 2); this.deltas = inst(BARS + 2); this.cvd = inst(BARS + 2); this.oi = inst(BARS + 2);
+    this.prof = inst(60); this.prof.castShadow = false; this.book = inst(BINS * SLICES * 2); this.book.castShadow = false;
+    this.ghost = inst(10, { transparent: true, opacity: 0.1, depthWrite: false });
+    this.parts = inst(420, {}, new THREE.SphereGeometry(0.5, 12, 8)); this.parts.receiveShadow = false;
+    this.bursts = inst(120, {}, new THREE.OctahedronGeometry(0.6)); this.touch = inst(80, {}, new THREE.OctahedronGeometry(0.42));
+    this.orbs = inst(12, {}, new THREE.SphereGeometry(0.5, 20, 14)); this.gates = inst(8, { transparent: true, opacity: 0.3, depthWrite: false });
+    this.glass = this.zone(COL.range, 0.17); this.risk = this.zone(COL.sell, 0.24); this.gain = this.zone(COL.buy, 0.24);
+    this.poc = this.line(COL.range); this.now = this.line(COL.ink); this.stop = this.line(COL.sell); this.target = this.line(COL.buy); this.entry = this.line(COL.ink);
+    this.grid = Array.from({ length: 8 }, () => { const l = this.line(COL.mute); l.material.transparent = true; l.material.opacity = 0.35; return l; });
+
+    this.labels = new Map(); this.slices = []; this.live = []; this.pops = []; this.tmp = new THREE.Object3D(); this.c = new THREE.Color();
+    this.lo = this.hi = 0; this.xo = 0; this.auto = true; this.view = 'overview'; this.dim = col(COL.fog);
+    this.m.addEventListener('trade', e => this.addTrade(e.detail));
+    this.m.addEventListener('liq', e => this.pops.push({ ...e.detail, born: performance.now() }));
+    this.ray = new THREE.Raycaster(); this.mouse = null;
+    r.domElement.addEventListener('pointermove', e => { const b = host.getBoundingClientRect(); this.mouse = { x: e.clientX - b.left, y: e.clientY - b.top, w: b.width, h: b.height }; });
+    r.domElement.addEventListener('pointerleave', () => { this.mouse = null; });
+    new ResizeObserver(() => this.resize()).observe(host); this.resize();
+  }
+  zone(color, opacity) {
+    const g = new THREE.BoxGeometry(1, 1, 1), m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false }));
+    m.add(new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color }))); m.visible = false; this.s.add(m); return m;
+  }
+  line(color) { const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color })); m.visible = false; this.s.add(m); return m; }
+  resize() {
+    const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return;
+    this.r.setSize(w, h); this.lr.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix();
+    if (!this.fly && this.auto) this.goto(this.view, true);
+  }
+
+  y(p) { return (p - (this.lo + this.hi) / 2) / (this.hi - this.lo) * H; }
+  x(t) { return (t - this.xo) / BAR; }
+
+  // Kamera
+  frame(name) {
+    const r = this.bot.range, w = r ? Math.min(80, r.n + 8) : 40;
+    const V = {
+      overview: { at: [-30, -5, 0], dir: [0.10, 0.33, 1], w: 134, h: 54 },
+      range: { at: [6 - w / 2 + 4, r ? (this.y(r.top) + this.y(r.bottom)) / 2 - 7 : -6, 0], dir: [0.30, 0.30, 1], w: w + 30, h: 47 },
+      break: { at: [4, r ? this.y(this.bot.brk?.edge ?? this.m.price) : this.y(this.m.price), 0], dir: [0.42, 0.18, 1], w: 54, h: 31 },
+      flow: { at: [15, this.y(this.m.price) * 0.7, -2], dir: [0.95, 0.35, 0.95], w: 44, h: 36 },
+      lanes: { at: [-28, FLOOR + 7, 6], dir: [-0.22, 0.42, 1], w: 92, h: 30 },
+      top: { at: [-26, 0, 2], dir: [0.02, 1, 0.42], w: 118, h: 50 },
+    }[name];
+    const t = Math.tan(FOV * Math.PI / 360), d = Math.max(V.w / (2 * t * this.cam.aspect), V.h / (2 * t));
+    const at = new THREE.Vector3(...V.at); return { at, pos: at.clone().add(new THREE.Vector3(...V.dir).normalize().multiplyScalar(d)) };
+  }
+  goto(name, instant = false) {
+    this.view = name; const f = this.frame(name);
+    if (instant || reduced) { this.fly = null; this.ctl.target.copy(f.at); this.cam.position.copy(f.pos); this.ctl.update(); }
+    else this.fly = { ...f, t: performance.now(), p0: this.cam.position.clone(), a0: this.ctl.target.clone() };
+  }
+  direct() { if (this.auto) this.goto({ SCAN: 'overview', RANGE: 'range', BREAK: 'break', POS: 'break', COOL: 'overview' }[this.bot.state]); }
+
+  addTrade({ price, usd, buy }) {
+    if (document.hidden) return;
+    this.pile = this.pile || {}; const k = buy ? 'b' : 's', p = this.pile[k] || (this.pile[k] = { usd: 0 }); p.usd += usd; p.price = price; p.buy = buy;
+  }
+  flushTrades(now) {
+    if (now - (this.lf || 0) < 90) return; this.lf = now;
+    for (const p of Object.values(this.pile || {})) {
+      if (p.usd < this.m.bigUsd / 60) continue;
+      this.live.push({ ...p, born: now, dx: Math.random() * 7 - 2, dz: 7 + Math.random() * 7, size: clamp(Math.cbrt(p.usd / this.m.bigUsd) * 1.25, 0.22, 2.4) });
+    }
+    this.pile = {}; if (this.live.length > 400) this.live.splice(0, this.live.length - 400);
+  }
+
+  label(key, text, x, y, z, cls = '') {
+    let l = this.labels.get(key);
+    if (!l) { const d = document.createElement('div'); l = new CSS2DObject(d); this.s.add(l); this.labels.set(key, l); }
+    if (l.txt !== text) { l.element.textContent = text; l.txt = text; }
+    const c = `tag ${cls}`; if (l.element.className !== c) { l.element.className = c; l.center.set({ test: 0, val: 0, range: 0, verdict: 0, price: 1, lane: 1, left: 1 }[cls] ?? 0.5, 0.5); }
+    l.position.set(x, y, z); l.used = this.tick;
+  }
+  put(mesh, i, x, y, z, sx, sy, sz, color, ry = 0) {
+    const o = this.tmp; o.position.set(x, y, z); o.scale.set(sx, Math.max(sy, 0.001), sz); o.rotation.set(0, ry, 0); o.updateMatrix();
+    mesh.setMatrixAt(i, o.matrix); mesh.setColorAt(i, this.c.set(color));
+  }
+  done(mesh, n) { mesh.count = n; mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true; }
+  bar(l, x0, x1, y, z, t = 0.12) { l.visible = true; l.position.set((x0 + x1) / 2, y, z); l.scale.set(Math.max(0.01, x1 - x0), t, t); }
+  area(m, x0, x1, y0, y1, z0, z1) { m.visible = true; m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); m.scale.set(Math.max(0.01, x1 - x0), Math.max(0.01, Math.abs(y1 - y0)), z1 - z0); }
+
+  render(now) {
+    const { m, bot } = this, cur = m.current; if (!cur) return;
+    this.tick = (this.tick || 0) + 1;
+    const vis = m.candles.slice(-BARS), rg = bot.pos?.range || bot.range, pos = bot.pos;
+    let lo = Math.min(...vis.map(c => c.l)), hi = Math.max(...vis.map(c => c.h));
+    if (pos) { lo = Math.min(lo, pos.sl0, pos.tp); hi = Math.max(hi, pos.sl0, pos.tp); }
+    const pad = (hi - lo) * 0.05; lo -= pad; hi += pad;
+    const k = this.hi ? 0.08 : 1; this.lo += (lo - this.lo) * k; this.hi += (hi - this.hi) * k;
+    this.xo += (cur.t - this.xo) * (this.xo && cur.t - this.xo < 20 * BAR ? 0.12 : 1);
+
+    this.drawCandles(vis); this.drawLanes(vis); this.drawGrid(vis);
+    if (this.tick % 20 === 1) this.wallProfile(vis);
+    this.drawRange(rg); this.drawBook(now); this.drawTests(); this.drawPosition(pos); this.drawMacro();
+    this.flushTrades(now); this.drawParticles(now);
+    this.bar(this.now, -0.2, BOOK_X - 0.6, this.y(m.price), 0, 0.14);
+    this.label('px', px(m.price), BOOK_X - 0.4, this.y(m.price), 0.4, 'price');
+
+    for (const [key, l] of this.labels) if (l.used !== this.tick) { this.s.remove(l); l.element.remove(); this.labels.delete(key); }
+    if (this.fly) {
+      const f = this.fly, t = clamp((now - f.t) / 1500), e = t * t * (3 - 2 * t);
+      this.cam.position.lerpVectors(f.p0, f.pos, e); this.ctl.target.lerpVectors(f.a0, f.at, e); if (t >= 1) this.fly = null;
+    }
+    this.ctl.update(); this.r.render(this.s, this.cam); this.lr.render(this.s, this.cam);
+    if (this.tick % 5 === 0) this.hover(vis);
+  }
+
+  drawCandles(vis) {
+    vis.forEach((c, i) => {
+      const x = this.x(c.t), up = c.c >= c.o, a = this.y(c.o), b = this.y(c.c), color = up ? COL.buy : COL.sell;
+      this.put(this.bodies, i, x, (a + b) / 2, 0, 0.7, Math.max(Math.abs(a - b), 0.1), 1.5, color);
+      this.put(this.wicks, i, x, (this.y(c.h) + this.y(c.l)) / 2, 0, 0.13, this.y(c.h) - this.y(c.l), 0.13, color);
+    });
+    this.done(this.bodies, vis.length); this.done(this.wicks, vis.length); this.bodies.boundingSphere = null;
+  }
+
+  // Trzy pasy na podłodze: delta, CVD i open interest. Każdy ma własną skalę i podpis z wartością.
+  drawLanes(vis) {
+    const ds = vis.map(delta), md = Math.max(...ds.map(Math.abs)) || 1, mid = FLOOR + 2.6, x0 = this.x(vis[0].t);
+    vis.forEach((c, i) => { const h = ds[i] / md * 2.5; this.put(this.deltas, i, this.x(c.t), mid + h / 2, Z.delta, 0.7, Math.max(Math.abs(h), 0.04), 0.8, ds[i] >= 0 ? COL.buy : COL.sell); });
+    this.done(this.deltas, vis.length);
+    let s = 0; const cv = ds.map(d => s += d); this.curtain(this.cvd, vis, cv, Z.cvd, COL.cvd);
+    let last = null; const oi = vis.map((c, i) => { const v = i === vis.length - 1 ? this.m.oi : this.m.oiByBar.get(c.t); return last = v ?? last; });
+    this.curtain(this.oi, vis, oi, Z.oi, COL.oi);
+    const n = vis.length - 1, xl = x0 - 1.5;
+    this.label('ld', 'Delta', xl, mid, Z.delta, 'lane'); this.label('lc', 'CVD', xl, FLOOR + 2, Z.cvd, 'lane'); this.label('lo', 'OI', xl, FLOOR + 1, Z.oi, 'lane');
+    this.label('vd', btc(ds[n]), 1.6, mid, Z.delta, 'val'); this.label('vc', btc(cv[n]), 1.6, FLOOR + 2, Z.cvd, 'val');
+    if (this.m.oi) this.label('vo', `${num(this.m.oi)} BTC`, 1.6, FLOOR + 1, Z.oi, 'val');
+  }
+  curtain(mesh, vis, v, z, color) {
+    const ok = v.filter(x => x != null); if (ok.length < 2) return this.done(mesh, 0);
+    const lo = Math.min(...ok), hi = Math.max(...ok); let n = 0;
+    v.forEach((x, i) => { if (x == null) return; const h = 0.3 + (x - lo) / (hi - lo || 1) * 3.6; this.put(mesh, n++, this.x(vis[i].t), FLOOR + h / 2, z, 0.92, h, 0.4, color); });
+    this.done(mesh, n);
+  }
+
+  drawGrid(vis) {
+    const span = this.hi - this.lo, raw = span / 6, p = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map(k => k * p).find(k => k >= raw);
+    let i = 0; const x0 = this.x(vis[0].t) - 1;
+    for (let v = Math.ceil(this.lo / step) * step; v < this.hi && i < 8; v += step, i++) {
+      this.bar(this.grid[i], x0, BOOK_X + 11, this.y(v), Z.wall - 0.6, 0.06); this.label(`g${i}`, px(v), x0 - 5, this.y(v), 0, 'axis');
+    }
+    for (; i < 8; i++) this.grid[i].visible = false;
+    const every = 12; for (const c of vis) { const n = Math.round(c.t / BAR); if (n % every === 0) this.label(`t${(n / every) % 16}`, hm(c.t), this.x(c.t), FLOOR, 19, 'axis'); }
+  }
+
+  wallProfile(vis) {
+    const n = 54, p = volumeProfile(this.m.minutes, vis[0].t, this.m.now(), this.lo, this.hi, n), mx = Math.max(...p.bins) || 1, x0 = this.x(vis[0].t) - 0.5, h = H / n;
+    for (let i = 0; i < n; i++) { const w = p.bins[i] / mx * 26 + 0.02; this.put(this.prof, i, x0 + w / 2, -H / 2 + (i + 0.5) * h, Z.wall, w, h * 0.82, 0.5, '#a9b7c4'); }
+    this.done(this.prof, n);
+  }
+
+  drawRange(rg) {
+    let n = 0;
+    for (const p of this.bot.past.slice(-9)) {
+      const a = Math.max(this.x(p.t0) - 0.5, -BARS), b = this.x(p.t1) + 0.5; if (b < -BARS + 1 || (rg && p.t0 === rg.t0)) continue;
+      this.put(this.ghost, n++, (a + b) / 2, (this.y(p.top) + this.y(p.bottom)) / 2, 0, b - a, this.y(p.top) - this.y(p.bottom), 3, COL.ink);
+      this.label(`h${n}`, `Konsolidacja ${hm(p.t0)}`, a + 5, this.y(p.bottom) - 0.9, 1.5, 'axis');
+    }
+    this.done(this.ghost, n);
+    if (!rg) { this.glass.visible = this.poc.visible = false; this.done(this.touch, 0); return; }
+    const active = this.bot.state === 'RANGE', a = this.x(rg.t0) - 0.5, b = active ? 1 : this.x(rg.t1) + 0.5, T = this.y(rg.top), B = this.y(rg.bottom);
+    this.area(this.glass, a, b, B, T, -3.2, 3.2);
+    this.glass.material.opacity = active && !reduced ? 0.17 + 0.04 * Math.sin(performance.now() / 700) : 0.15;
+    this.label('rt', `Góra ${px(rg.top)}`, a, T + 0.9, 3.2, 'range'); this.label('rb', `Dół ${px(rg.bottom)}`, a, B - 0.9, 3.2, 'range');
+    if (this.bot.info) { this.bar(this.poc, a, b, this.y(this.bot.info.poc), 3.2, 0.1); if (this.bot.state === 'RANGE') this.label('rp', `Najwięcej obrotu ${px(this.bot.info.poc)}`, a - 0.8, this.y(this.bot.info.poc), 3.4, 'left'); }
+    let i = 0;
+    for (const t of rg.touchTop) this.put(this.touch, i++, this.x(t), T + 0.5, 1.6, 1, 1, 1, COL.range);
+    for (const t of rg.touchBottom) this.put(this.touch, i++, this.x(t), B - 0.5, 1.6, 1, 1, 1, COL.range);
+    this.done(this.touch, i);
+    this.bot.fakes.slice(-3).forEach((f, j) => this.label(`f${j}`, 'Fałszywe wybicie', this.x(f.t), this.y(f.price) + f.dir * 1.6, 1, 'fake'));
+  }
+
+  // Arkusz zleceń: przedni rząd to stan na żywo, kolejne rzędy w głąb to przeszłość (co 4 s).
+  drawBook(now) {
+    if (this.tick % 3) return;
+    const snap = this.m.bookReady ? this.m.bookBins(this.lo, this.hi, BINS) : null;
+    if (snap) {
+      const all = [...snap.bid, ...snap.ask].filter(v => v > 0).sort((a, b) => a - b), mx = all[Math.floor(all.length * 0.96)] || 1;
+      this.bmax = this.bmax ? this.bmax + (mx - this.bmax) * 0.05 : mx; this.slices[0] = snap;
+      if (now - (this.ls || 0) > 4000) { this.ls = now; this.slices.unshift(snap); this.slices.length = Math.min(this.slices.length, SLICES); }
+    }
+    let n = 0;
+    this.slices.forEach((s, j) => {
+      const fade = j / SLICES * 0.75;
+      for (let i = 0; i < BINS; i++) for (const [v, color] of [[s.bid[i], COL.buy], [s.ask[i], COL.sell]]) {
+        if (!v) continue; const y = this.y(s.lo + (i + 0.5) * s.size); if (Math.abs(y) > H / 2 + 0.5) continue;
+        const w = clamp(v / this.bmax, 0.02, 1.25) * 9;
+        this.put(this.book, n, BOOK_X + w / 2, y, 0.6 - j * 0.8, w, H / BINS * 0.86, 0.7, color);
+        this.book.setColorAt(n++, this.c.lerp(this.dim, fade));
+      }
+    });
+    this.done(this.book, n); this.bookSeen = n > 0;
+  }
+
+  drawTests() {
+    if (this.bookSeen) this.label('bk', this.m.status?.book === 'łączę ponownie' ? 'Arkusz: łączę ponownie' : 'Arkusz zleceń', BOOK_X + 4, -H / 2 - 1.6, 1, 'soft');
+    const b = this.bot.brk; if (this.bot.state !== 'BREAK' || !b?.result) return this.done(this.orbs, 0);
+    const up = b.dir > 0, base = this.y(b.edge), n = b.result.tests.length, step = 1.75;
+    b.result.tests.forEach((t, i) => {
+      const y = clamp(base, -4, 4) + (n / 2 - i - 0.5) * step, s = t.s == null ? 0.55 : 0.65 + t.s * 0.75;
+      this.put(this.orbs, i, 2.6, y, 3.5, s, s, s, t.s == null ? COL.mute : t.s >= 0.6 ? COL.buy : t.s >= 0.3 ? COL.range : COL.sell);
+      this.label(`q${i}`, `${t.name}: ${t.value}`, 3.6, y, 3.5, 'test');
+    });
+    this.done(this.orbs, n);
+    this.label('bs', `Wybicie ${up ? 'górą' : 'dołem'}: ${b.result.score.toFixed(0)}/100`, 2.2, clamp(base, -4, 4) + (n / 2 + 0.6) * step, 3.5, 'verdict');
+  }
+
+  drawPosition(p) {
+    for (const x of [this.risk, this.gain, this.stop, this.target, this.entry]) x.visible = !!p; if (!p) return;
+    const a = this.x(p.t), b = Math.max(a + 6, BOOK_X - 1), E = this.y(p.entry), S = this.y(p.sl), T = this.y(p.tp);
+    this.area(this.risk, a, b, E, this.y(p.sl0), -2, 2); this.area(this.gain, a, b, E, T, -2, 2);
+    this.bar(this.entry, a, b, E, 2, 0.14); this.bar(this.stop, a, b, S, 2, 0.18); this.bar(this.target, a, b, T, 2, 0.18);
+    this.label('pe', `${p.dir > 0 ? 'Long' : 'Short'} ${px(p.entry)}`, a + 2.5, E, 2.4, 'soft'); this.label('ps', `${p.be ? 'Stop na zero' : 'Stop'} ${px(p.sl)}`, b - 3, S - p.dir * 0.9, 2.4, 'sell'); this.label('pt', `Cel ${px(p.tp)}`, b - 3, T + p.dir * 0.9, 2.4, 'buy');
+    const r = this.bot.pnl(); this.label('pp', `${r.usd >= 0 ? '+' : '−'}${num(Math.abs(r.usd), 2)} USDT`, a + 2.5, this.y(this.m.price) + p.dir * 1.4, 2.4, r.usd >= 0 ? 'buy' : 'sell');
+  }
+
+  // Bramy: publikacje makro na osi czasu (12 ostatnich godzin i najbliższa godzina).
+  drawMacro() {
+    let n = 0;
+    for (const e of this.macro.events) {
+      const x = this.x(e.t); if (x < -BARS || x > BOOK_X - 1 || n >= 8 || !(e.impact === 'High' || e.impact === 'Medium')) continue;
+      const w = e.impact === 'High' ? 2 * CFG.macroAfter / BAR : 0.4;
+      this.put(this.gates, n, x, FLOOR + 18, 0, w, 36, 9, COL.macro); this.label(`m${n++}`, `${hm(e.t)} ${e.title}`, x, H / 2 + 5, 0, 'macro');
+    }
+    this.done(this.gates, n);
+  }
+
+  drawParticles(now) {
+    const life = reduced ? 1 : 1100, y1 = this.y(this.m.price); let n = 0;
+    this.live = this.live.filter(p => now - p.born < life + 500);
+    for (const p of this.live) {
+      const t = clamp((now - p.born) / life), e = t * t, out = 1 - clamp((now - p.born - life) / 500), y = this.y(p.price), from = y + (p.buy ? -9 : 9);
+      const s = p.size * out; this.put(this.parts, n++, p.dx * (1 - e) + 0.2, from + (y - from) * e, p.dz * (1 - e) + 1, s, s, s, p.buy ? COL.buy : COL.sell);
+    }
+    this.done(this.parts, n);
+    this.m.big.filter(b => this.m.now() - b.t < 45000).slice(-2).forEach((b, i) => this.label(`b${i}`, `${b.buy ? 'Kupno' : 'Sprzedaż'} ${big(b.usd)}`, -7, y1 + (b.buy ? -5 - i * 1.9 : 5 + i * 1.9), 3, b.buy ? 'buy' : 'sell'));
+    n = 0; this.pops = this.pops.filter(p => now - p.born < 9000);
+    this.pops.slice(-10).forEach((p, j) => {
+      const t = (now - p.born) / 9000, y = this.y(p.price), f = 1 - (1 - Math.min(1, t * 5)) ** 2, s = (1 - t) * clamp(Math.cbrt(p.usd / 40000), 0.5, 2.2);
+      for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; this.put(this.bursts, n++, Math.cos(a) * 2.4 * f, y + Math.sin(a) * 2.4 * f, 2.2, s, s, s, COL.ink, now / 400); }
+      if (p.usd >= 20000 && (j >= this.pops.length - 2 || j >= 8)) this.label(`l${j}`, `Likwidacja ${p.long ? 'longa' : 'shorta'} ${big(p.usd)}`, 0, y + (p.long ? -3.4 : 3.4), 2.4, 'ink');
+    });
+    this.done(this.bursts, n);
+  }
+
+  hover(vis) {
+    if (!this.mouse) return this.onhover?.(null);
+    const { x, y, w, h } = this.mouse; this.ray.setFromCamera({ x: x / w * 2 - 1, y: 1 - y / h * 2 }, this.cam);
+    const hit = [this.bodies, this.wicks, this.deltas].flatMap(b => { b.boundingSphere = null; return this.ray.intersectObject(b); }).sort((a, b) => a.distance - b.distance)[0];
+    const c = hit && vis[hit.instanceId]; this.onhover?.(c ? { c, x, y, oi: this.m.oiByBar.get(c.t) } : null);
+  }
+}

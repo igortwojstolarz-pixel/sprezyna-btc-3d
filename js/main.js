@@ -1,0 +1,72 @@
+import { Market, LiveFeed, SimFeed, fetchMinutes } from './feed.js';
+import { Bot } from './bot.js';
+import { Macro } from './macro.js';
+import { UI, INFO } from './ui.js';
+import { btc, num, hm, px } from './format.js';
+
+const $ = id => document.getElementById(id);
+const q = new URLSearchParams(location.search), sim = q.has('symulacja');
+const KEY = 'sprezyna-v1';
+const store = sim ? { load: () => ({}), save() {} } : {
+  load() { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } },
+  save(v) { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch { /* tryb prywatny: konto żyje do zamknięcia karty */ } },
+};
+
+const market = new Market(), macro = new Macro(), bot = new Bot(market, macro, store);
+const feed = sim ? new SimFeed(market, { dir: q.get('symulacja') === 'short' ? -1 : 1, barMs: +q.get('tempo') || 7000 }) : new LiveFeed(market);
+market.status = feed.status;
+const ui = new UI(market, bot, macro, feed);
+if (sim) { $('simBanner').hidden = false; $('bSim').hidden = true; }
+
+$('infoBody').innerHTML = INFO;
+$('bInfo').onclick = () => $('dlgInfo').showModal();
+$('bSim').onclick = () => { location.search = '?symulacja'; };
+$('bSet').onclick = () => { sync(); $('dlgSet').showModal(); };
+const sync = () => { $('iPass').value = bot.cfg.passScore; $('iRisk').value = bot.cfg.riskPct; $('oPass').textContent = `${bot.cfg.passScore} / 100`; $('oRisk').textContent = `${num(bot.cfg.riskPct, 1)}%`; };
+$('iPass').oninput = e => { bot.cfg.passScore = +e.target.value; bot.save(); sync(); };
+$('iRisk').oninput = e => { bot.cfg.riskPct = +e.target.value; bot.save(); sync(); };
+$('bReset').onclick = () => {
+  if (bot.pos) return alert('Najpierw poczekaj na zamknięcie otwartej pozycji.');
+  if (confirm('Wyzerować konto do 10 000 USDT i usunąć historię transakcji?')) { bot.equity = 10000; bot.trades = []; bot.save(); ui.render(); }
+};
+
+async function boot() {
+  for (let i = 0; ; i++) {
+    try { await feed.start(); break; }
+    catch (e) {
+      $('headline').textContent = 'Nie mogę połączyć się z Binance';
+      $('story').textContent = `${e.message}. Próbuję ponownie. Jeśli to się powtarza, sieć albo kraj może blokować Binance Futures, a symulacja zadziała mimo to.`;
+      $('conn').className = 'conn bad'; $('conn').textContent = 'brak połączenia'; await new Promise(r => setTimeout(r, Math.min(30000, 3000 * (i + 1))));
+    }
+  }
+  if (!sim) macro.start(() => ui.render()); else macro.error = 'W symulacji kalendarz i nagłówki są wyłączone.';
+  if (bot.pos) for (let from = bot.pos.checked; bot.pos && from < Date.now();) {
+    const k = await fetchMinutes(from).catch(() => []); if (!k.length) break;
+    bot.replayPosition(k); from = k[k.length - 1].t + 60000; if (k.length < 1000) break;
+  }
+  bot.init(); ui.render(); setInterval(() => ui.render(), 500);
+  market.addEventListener('tick', () => { if (document.hidden) document.title = `${px(market.price)} · ${$('headline').textContent}`; });
+  await scene();
+}
+
+async function scene() {
+  let S;
+  try { const { Scene } = await import('./scene.js'); S = new Scene($('stage'), market, bot, macro); }
+  catch (e) { console.error(e); const d = document.createElement('p'); d.className = 'fail'; d.textContent = 'Ta przeglądarka nie uruchomiła grafiki 3D (WebGL). Bot i opisy działają dalej. Włącz akcelerację sprzętową albo otwórz stronę w Chrome lub Edge.'; $('stage').append(d); return; }
+  const V = [['auto', 'Kamera automatyczna'], ['overview', 'Całość'], ['range', 'Konsolidacja'], ['break', 'Cena teraz'], ['flow', 'Arkusz zleceń'], ['lanes', 'Delta i OI'], ['top', 'Z góry']];
+  const paint = () => [...$('views').children].forEach(b => b.setAttribute('aria-pressed', b.dataset.v === (S.auto ? 'auto' : S.view)));
+  $('views').append(...V.map(([v, t]) => { const b = document.createElement('button'); b.dataset.v = v; b.textContent = t; b.onclick = () => { S.auto = v === 'auto'; S.auto ? S.direct() : S.goto(v); paint(); }; return b; }));
+  S.onview = () => { S.view = ''; paint(); }; paint();
+  bot.addEventListener('state', () => S.direct());
+  const tip = $('tip');
+  S.onhover = h => {
+    tip.hidden = !h; if (!h) return; const c = h.c;
+    tip.textContent = `${hm(c.t)}\nOtwarcie ${px(c.o)}   Zamknięcie ${px(c.c)}\nMaks. ${px(c.h)}   Min. ${px(c.l)}\nWolumen ${num(c.v)} BTC   Delta ${btc(2 * c.tb - c.v)}${h.oi ? `\nOpen interest ${num(h.oi)} BTC` : ''}`;
+    tip.style.left = `${Math.min(h.x + 16, $('stage').clientWidth - tip.offsetWidth - 8)}px`; tip.style.top = `${Math.max(8, h.y - tip.offsetHeight - 12)}px`;
+  };
+  if (q.has('debug')) Object.assign(window, { S, bot, market, macro, feed });
+  let first = true;
+  const loop = t => { try { S.render(t); if (first) { first = false; S.goto('overview', true); S.direct(); } } catch (e) { console.error(e); } requestAnimationFrame(loop); };
+  requestAnimationFrame(loop);
+}
+boot();

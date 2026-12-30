@@ -1,0 +1,175 @@
+// Automat stanów bota i konto na papierze. Nigdy nie wysyła zleceń na giełdę.
+import { BAR, CFG, indicators, detectRange, pastRanges, dossier, breakoutTests, tradePlan, delta, mean } from './detector.js';
+import { usd, px, pct } from './format.js';
+
+export const STATES = { SCAN: 'Szukam konsolidacji', RANGE: 'Konsolidacja', BREAK: 'Sprawdzam wybicie', POS: 'Pozycja', COOL: 'Przerwa po transakcji' };
+
+export class Bot extends EventTarget {
+  constructor(market, macro, store) {
+    super();
+    this.m = market; this.macro = macro; this.store = store;
+    this.state = 'SCAN'; this.range = null; this.nearest = null; this.past = []; this.fakes = []; this.brk = null; this.minT = 0; this.coolUntil = 0;
+    this.log = []; this.cfg = { ...CFG };
+    const s = store.load();
+    this.equity = s.equity ?? 10000; this.trades = s.trades ?? []; this.pos = s.pos ?? null;
+    if (s.passScore) this.cfg.passScore = s.passScore;
+    if (s.riskPct) this.cfg.riskPct = s.riskPct;
+  }
+  save() { this.store.save({ equity: this.equity, trades: this.trades.slice(-200), pos: this.pos, passScore: this.cfg.passScore, riskPct: this.cfg.riskPct }); }
+  say(kind, text) {
+    this.log.unshift({ t: this.m.now(), kind, text }); if (this.log.length > 120) this.log.pop();
+    this.dispatchEvent(new CustomEvent('log', { detail: { kind, text } }));
+  }
+  set(state) { if (state !== this.state) { this.state = state; this.dispatchEvent(new CustomEvent('state', { detail: state })); } }
+
+  init() {
+    const c = this.m.closed; this.ind = indicators(c);
+    this.past = pastRanges(c, this.ind).slice(-8);
+    this.say('info', `Wczytano ${c.length} świec 5 min. Wcześniejsze konsolidacje w tle: ${this.past.length}.`);
+    if (this.pos) { this.range = this.pos.range; this.set('POS'); this.say('info', 'Wznawiam pozycję na papierze zapisaną przy poprzedniej wizycie.'); }
+    else { const last = this.past[this.past.length - 1]; this.minT = last ? last.t1 + BAR : 0; this.scan(); }
+    this.m.addEventListener('close', e => this.onClose(e.detail));
+    this.m.addEventListener('tick', () => this.tick());
+  }
+
+  // Pozycja z poprzedniej wizyty: przechodzi po świecach 1 min z czasu, gdy karta była zamknięta.
+  replayPosition(minutes) {
+    for (const k of minutes) {
+      const p = this.pos; if (!p || k.t < p.checked) continue;
+      const hitSL = p.dir > 0 ? k.l <= p.sl : k.h >= p.sl, hitTP = p.dir > 0 ? k.h >= p.tp : k.l <= p.tp;
+      if (hitSL) return this.exit(p.sl, p.be ? 'stop na zero (karta była zamknięta)' : 'stop loss (karta była zamknięta)', k.t);
+      if (hitTP) return this.exit(p.tp, 'cel (karta była zamknięta)', k.t);
+      if (k.t - p.t >= CFG.timeStopBars * BAR) return this.exit(k.c, 'limit czasu (karta była zamknięta)', k.t);
+      p.checked = k.t + 60000;
+    }
+  }
+
+  health() {
+    const m = this.m, now = m.now(), bad = [];
+    if (now - m.lastTradeT > 15000) bad.push('transakcje');
+    if (!m.bookReady) bad.push('arkusz zleceń');
+    if (!m.oi || now - m.oiT > 60000) bad.push('open interest');
+    return bad;
+  }
+
+  scan() {
+    const c = this.m.closed, r = detectRange(c, this.ind, c.length - 1, this.minT);
+    this.nearest = r.nearest;
+    if (!r.range) return;
+    this.range = r.range; this.fakes = []; this.refresh(); this.set('RANGE');
+    this.say('range', `Konsolidacja ${px(r.range.bottom)}–${px(r.range.top)}, trwa ${r.range.n * 5} min, ocena ${(r.range.score * 100).toFixed(0)}/100.`);
+  }
+  refresh() { this.info = dossier(this.range, this.m.closed, this.m.minutes, this.m.oiByBar, this.fakes); }
+
+  onClose({ late }) {
+    const c = this.m.closed; this.ind = indicators(c);
+    const k = c[c.length - 1];
+    if (this.state === 'SCAN') this.scan();
+    else if (this.state === 'RANGE') this.followRange(c);
+    else if (this.state === 'BREAK') this.judge(k, late);
+    else if (this.state === 'POS') {
+      const p = this.pos; p.bars++;
+      const edge = p.dir > 0 ? p.range.top : p.range.bottom;
+      if (p.dir * (k.c - edge) < 0) this.exit(this.m.price, 'świeca zamknęła się z powrotem w zakresie');
+      else if (this.m.now() - p.t >= CFG.timeStopBars * BAR) this.exit(this.m.price, 'minęło 90 minut bez dojścia do celu');
+      else this.save();
+    } else if (this.state === 'COOL' && k.t >= this.coolUntil) { this.set('SCAN'); this.range = null; this.say('info', 'Koniec przerwy, szukam nowej konsolidacji.'); this.scan(); }
+  }
+  followRange(c) {
+    const k = c[c.length - 1], r = this.range, buf = CFG.breakBuffer * this.ind.atr[c.length - 1];
+    if (k.c > r.top + buf || k.c < r.bottom - buf) return; // tick zajmie się wybiciem
+    const d = detectRange(c, this.ind, c.length - 1, this.minT, CFG.keepScore); this.nearest = d.nearest;
+    if (!d.range) {
+      this.say('info', 'Zakres przestał spełniać warunki konsolidacji. Szukam dalej.');
+      this.past.push({ ...r, exit: 0 }); this.range = null; this.set('SCAN'); return;
+    }
+    this.range = d.range; this.refresh();
+  }
+
+  tick() {
+    const m = this.m, p = m.price; if (!p || !this.ind) return;
+    const atr = this.ind.atr[this.ind.atr.length - 1];
+    if (this.state === 'RANGE') {
+      const buf = CFG.breakBuffer * atr, r = this.range, dir = p > r.top + buf ? 1 : p < r.bottom - buf ? -1 : 0;
+      if (dir) {
+        const last = m.closed[m.closed.length - 1];
+        this.brk = { dir, t: m.now(), bars: 0, atr, edge: dir > 0 ? r.top : r.bottom, oi0: m.oiByBar.get(last.t) ?? null, ext: p, result: null };
+        this.set('BREAK'); this.evaluate(m.current);
+        this.say('break', `Cena wyszła ${dir > 0 ? 'górą' : 'dołem'} z zakresu przy ${px(p)}. Sprawdzam, czy to nie pułapka.`);
+      }
+    } else if (this.state === 'BREAK') {
+      const b = this.brk; b.ext = b.dir > 0 ? Math.max(b.ext, p) : Math.min(b.ext, p);
+      this.evaluate(m.current);
+    } else if (this.state === 'POS') this.manage(p);
+  }
+
+  evaluate(candle) {
+    const m = this.m, b = this.brk, r = this.range, c = m.closed;
+    const box = c.filter(x => x.t >= r.t0 && x.t <= r.t1), after = m.candles.filter(x => x.t > r.t1);
+    const cvdNow = [...box, ...after].reduce((s, x) => s + delta(x), 0);
+    const f = m.flow(60000), im = m.imbalance();
+    const vol = after.reduce((s, x) => s + x.v, 0), lq = m.liqs.filter(l => l.t >= b.t - BAR).reduce((s, l) => s + l.qty, 0);
+    const elapsed = candle.closed ? 1 : (m.now() - candle.t) / BAR;
+    b.result = breakoutTests({ dir: b.dir, edge: b.edge, atr: b.atr, candle, elapsed, avgVol: mean(box.map(x => x.v)), cvdNow, cvdLo: this.info.cvdLo, cvdHi: this.info.cvdHi,
+      oiPct: b.oi0 && m.oi ? (m.oi / b.oi0 - 1) * 100 : null, imbalance: im ? im.value : null, ofi: f.ofi, liqShare: vol ? lq / vol : null, price: m.price });
+    const entry = m.best ? (b.dir > 0 ? m.best.a : m.best.b) : m.price;
+    b.plan = tradePlan(b.dir, entry, r, b.atr, this.equity, this.cfg);
+    b.vetos = [];
+    const bad = this.health(); if (bad.length) b.vetos.push(`brak świeżych danych: ${bad.join(', ')}`);
+    if (b.result.coverage < 75) b.vetos.push('za mało danych, żeby ocenić wybicie');
+    const ev = this.macro.blocking(m.now()); if (ev) b.vetos.push(`publikacja makro w pobliżu: ${ev.title}`);
+    if (b.plan.netRR < CFG.minNetRR) b.vetos.push(`prowizja zjada zysk: po kosztach ${b.plan.netRR.toFixed(2).replace('.', ',')} zysku na 1 ryzyka`);
+    return b;
+  }
+
+  // Wyrok zapada tylko na zamknięciu świecy 5 min.
+  judge(k, late) {
+    const b = this.brk, side = b.dir > 0 ? 'górą' : 'dołem'; b.bars++;
+    this.evaluate(k);
+    if (b.dir * (k.c - b.edge) <= 0) {
+      this.fakes.push({ dir: b.dir, t: k.t, price: b.ext });
+      this.say('fake', `Fałszywe wybicie ${side}. Świeca zamknęła się z powrotem w zakresie (${px(k.c)}), bez transakcji.`);
+      this.dispatchEvent(new CustomEvent('fake', { detail: b }));
+      this.brk = null; this.range.t1 = k.t; this.refresh(); this.set('RANGE'); return;
+    }
+    const s = b.result.score, okClose = b.result.over >= CFG.breakBuffer;
+    if (late) this.say('info', 'Była przerwa w danych na zamknięciu świecy, więc tej świecy nie oceniam.');
+    else if (s >= this.cfg.passScore && okClose && !b.vetos.length) return this.enter();
+    if (b.bars >= CFG.maxWaitBars || b.vetos.some(v => v.startsWith('prowizja'))) {
+      this.say('reject', `Odpuszczam wybicie ${side}: ${b.vetos[0] ?? `ocena ${s.toFixed(0)} na wymagane ${this.cfg.passScore}`}.`);
+      this.past.push({ ...this.range, exit: b.dir }); this.minT = k.t; this.brk = null; this.range = null; this.set('SCAN');
+    } else if (!late) this.say('wait', `Świeca zamknięta poza zakresem, ocena ${s.toFixed(0)}/${this.cfg.passScore}${b.vetos.length ? `, blokada: ${b.vetos[0]}` : ''}. Czekam na następną.`);
+  }
+
+  enter() {
+    const b = this.brk, p = b.plan, now = this.m.now();
+    this.pos = { ...p, t: now, checked: now, bars: 0, score: b.result.score, be: false, sl0: p.sl, range: this.range, tests: b.result.tests.map(({ name, s, value }) => ({ name, s, value })) };
+    this.set('POS'); this.save();
+    this.say('enter', `${p.dir > 0 ? 'LONG' : 'SHORT'} na papierze po ${px(p.entry)}. Stop ${px(p.sl)}, cel ${px(p.tp)}, ocena ${b.result.score.toFixed(0)}/100.`);
+  }
+  manage(price) {
+    const p = this.pos; p.checked = this.m.now();
+    if (p.dir * (price - p.sl) <= 0) return this.exit(price, p.be ? 'stop na zero' : 'stop loss');
+    if (p.dir * (price - p.tp) >= 0) return this.exit(p.tp, 'cel osiągnięty');
+    if (!p.be && p.dir * (price - p.entry) >= p.risk) {
+      p.be = true; p.sl = p.entry + p.dir * p.cost; this.save();
+      this.say('info', `Zysk równy ryzyku. Stop przesunięty na zero (${px(p.sl)}, z prowizją).`);
+    }
+    const ev = this.macro.blocking(this.m.now(), 2 * 60000, 0);
+    if (ev) this.exit(price, `za chwilę publikacja makro: ${ev.title}`);
+  }
+  pnl(price = this.m.price, p = this.pos) {
+    const gross = p.dir * (price - p.entry) * p.qty, fees = (p.entry + price) * p.qty * CFG.fee;
+    return { usd: gross - fees, r: (gross - fees) / ((p.risk + p.cost) * p.qty) };
+  }
+  exit(price, reason, t = this.m.now()) {
+    const p = this.pos, r = this.pnl(price, p);
+    this.equity += r.usd;
+    this.trades.push({ dir: p.dir, t0: p.t, t1: t, entry: p.entry, exit: price, usd: r.usd, r: r.r, reason, score: p.score });
+    this.say(r.usd >= 0 ? 'win' : 'loss', `Zamknięcie po ${px(price)}: ${reason}. Wynik ${usd(r.usd)} (${pct(r.usd / (this.equity - r.usd) * 100, 2)} konta).`);
+    if (this.range) this.past.push({ ...p.range, exit: p.dir });
+    const c = this.m.closed, last = c[c.length - 1].t;
+    this.pos = null; this.brk = null; this.range = null; this.minT = last + BAR; this.coolUntil = last + CFG.cooldownBars * BAR;
+    this.set('COOL'); this.save();
+  }
+}
