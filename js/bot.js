@@ -1,6 +1,6 @@
 // Automat stanów bota i konto na papierze. Nigdy nie wysyła zleceń na giełdę.
 import { BAR, CFG, indicators, detectRange, pastRanges, dossier, breakoutTests, tradePlan, delta, mean } from './detector.js';
-import { usd, px, pct } from './format.js';
+import { usd, px, pct, num } from './format.js';
 
 export const STATES = { SCAN: 'Szukam konsolidacji', RANGE: 'Konsolidacja', BREAK: 'Sprawdzam wybicie', POS: 'Pozycja', COOL: 'Przerwa po transakcji' };
 
@@ -15,7 +15,7 @@ export class Bot extends EventTarget {
     if (s.passScore) this.cfg.passScore = s.passScore;
     if (s.riskPct) this.cfg.riskPct = s.riskPct;
   }
-  save() { this.store.save({ equity: this.equity, trades: this.trades.slice(-200), pos: this.pos, passScore: this.cfg.passScore, riskPct: this.cfg.riskPct }); }
+  save() { this.store.save({ equity: this.equity, trades: this.trades.slice(-500), pos: this.pos, passScore: this.cfg.passScore, riskPct: this.cfg.riskPct }); }
   say(kind, text) {
     this.log.unshift({ t: this.m.now(), kind, text }); if (this.log.length > 120) this.log.pop();
     this.dispatchEvent(new CustomEvent('log', { detail: { kind, text } }));
@@ -40,7 +40,7 @@ export class Bot extends EventTarget {
       if (hitSL) return this.exit(p.sl, p.be ? 'stop na zero (karta była zamknięta)' : 'stop loss (karta była zamknięta)', k.t);
       if (hitTP) return this.exit(p.tp, 'cel (karta była zamknięta)', k.t);
       if (k.t - p.t >= CFG.timeStopBars * BAR) return this.exit(k.c, 'limit czasu (karta była zamknięta)', k.t);
-      p.checked = k.t + 60000;
+      this.track(p.dir > 0 ? k.h : k.l); this.track(p.dir > 0 ? k.l : k.h); p.checked = k.t + 60000;
     }
   }
 
@@ -143,12 +143,24 @@ export class Bot extends EventTarget {
 
   enter() {
     const b = this.brk, p = b.plan, now = this.m.now();
-    this.pos = { ...p, t: now, checked: now, bars: 0, score: b.result.score, be: false, sl0: p.sl, range: this.range, tests: b.result.tests.map(({ name, s, value }) => ({ name, s, value })) };
+    this.pos = { ...p, t: now, checked: now, bars: 0, score: b.result.score, be: false, sl0: p.sl, range: this.range, tests: b.result.tests.map(({ name, s, value }) => ({ name, s, value })), best: 0, worst: 0, ctx: this.context() };
     this.set('POS'); this.save();
     this.say('enter', `${p.dir > 0 ? 'LONG' : 'SHORT'} na papierze po ${px(p.entry)}. Stop ${px(p.sl)}, cel ${px(p.tp)}, ocena ${b.result.score.toFixed(0)}/100.`);
   }
+  track(price) { const p = this.pos, d = p.dir * (price - p.entry); p.best = Math.max(p.best ?? 0, d); p.worst = Math.min(p.worst ?? 0, d); }
+  // Stan rynku zapisywany w journalu w chwili wejścia.
+  context() {
+    const m = this.m, c = m.closed, h = c[c.length - 12], oi = h && m.oiByBar.get(h.t), f = m.flow(300000), L = m.liqMap, e = this.macro.next?.(m.now()), out = [];
+    if (oi && m.oi) out.push(['Open interest, 1 h', pct((m.oi / oi - 1) * 100, 2)]);
+    out.push(['Delta, 5 min', `${f.delta >= 0 ? '+' : '−'}${num(Math.abs(f.delta))} BTC`]);
+    if (m.funding != null) out.push(['Funding', pct(m.funding * 100, 4)]);
+    if (L?.up[0]) out.push(['Likwidacje shortów', `${px(L.up[0].price)} (${pct(L.up[0].dist * 100)})`]);
+    if (L?.down[0]) out.push(['Likwidacje longów', `${px(L.down[0].price)} (${pct(L.down[0].dist * 100)})`]);
+    if (e) out.push(['Następna publikacja', e.title]);
+    return out;
+  }
   manage(price) {
-    const p = this.pos; p.checked = this.m.now();
+    const p = this.pos; p.checked = this.m.now(); this.track(price);
     if (p.dir * (price - p.sl) <= 0) return this.exit(price, p.be ? 'stop na zero' : 'stop loss');
     if (p.dir * (price - p.tp) >= 0) return this.exit(p.tp, 'cel osiągnięty');
     if (!p.be && p.dir * (price - p.entry) >= p.risk) {
@@ -165,7 +177,10 @@ export class Bot extends EventTarget {
   exit(price, reason, t = this.m.now()) {
     const p = this.pos, r = this.pnl(price, p);
     this.equity += r.usd;
-    this.trades.push({ dir: p.dir, t0: p.t, t1: t, entry: p.entry, exit: price, usd: r.usd, r: r.r, reason, score: p.score });
+    this.track(price);
+    const rg = p.range, from = Math.max(rg.t0 - 4 * BAR, p.t - 50 * BAR), bars = this.m.candles.filter(k => k.t >= from && k.t <= t).slice(-75).map(k => [k.t, k.o, k.h, k.l, k.c].map(v => Math.round(v * 10) / 10));
+    this.trades.push({ dir: p.dir, t0: p.t, t1: t, entry: p.entry, exit: price, usd: r.usd, r: r.r, reason, score: p.score, sl0: p.sl0, tp: p.tp, qty: p.qty, fees: (p.entry + price) * p.qty * CFG.fee,
+      mfe: p.best / p.risk, mae: p.worst / p.risk, tests: p.tests, ctx: p.ctx, range: { t0: rg.t0, t1: rg.t1, top: rg.top, bottom: rg.bottom }, bars });
     this.say(r.usd >= 0 ? 'win' : 'loss', `Zamknięcie po ${px(price)}: ${reason}. Wynik ${usd(r.usd)} (${pct(r.usd / (this.equity - r.usd) * 100, 2)} konta).`);
     if (this.range) this.past.push({ ...p.range, exit: p.dir });
     const c = this.m.closed, last = c[c.length - 1].t;

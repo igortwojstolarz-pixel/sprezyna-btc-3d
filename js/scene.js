@@ -43,7 +43,7 @@ export class Scene {
     this.ghost = inst(10, { transparent: true, opacity: 0.1, depthWrite: false });
     this.parts = inst(420, {}, new THREE.SphereGeometry(0.5, 12, 8)); this.parts.receiveShadow = false;
     this.bursts = inst(120, {}, new THREE.OctahedronGeometry(0.6)); this.touch = inst(80, {}, new THREE.OctahedronGeometry(0.42));
-    this.orbs = inst(12, {}, new THREE.SphereGeometry(0.5, 20, 14)); this.gates = inst(8, { transparent: true, opacity: 0.3, depthWrite: false });
+    this.orbs = inst(12, {}, new THREE.SphereGeometry(0.5, 20, 14)); this.liqs = inst(160); this.liqs.castShadow = false; this.gates = inst(8, { transparent: true, opacity: 0.3, depthWrite: false });
     this.glass = this.zone(COL.range, 0.17); this.risk = this.zone(COL.sell, 0.24); this.gain = this.zone(COL.buy, 0.24);
     this.poc = this.line(COL.range); this.now = this.line(COL.ink); this.stop = this.line(COL.sell); this.target = this.line(COL.buy); this.entry = this.line(COL.ink);
     this.grid = Array.from({ length: 8 }, () => { const l = this.line(COL.mute); l.material.transparent = true; l.material.opacity = 0.35; return l; });
@@ -80,6 +80,7 @@ export class Scene {
       break: { at: [4, r ? this.y(this.bot.brk?.edge ?? this.m.price) : this.y(this.m.price), 0], dir: [0.42, 0.18, 1], w: 54, h: 31 },
       flow: { at: [15, this.y(this.m.price) * 0.7, -2], dir: [0.95, 0.35, 0.95], w: 44, h: 36 },
       lanes: { at: [-28, FLOOR + 7, 6], dir: [-0.22, 0.42, 1], w: 92, h: 30 },
+      liq: { at: [4, -2, 0], dir: [0.24, 0.16, 1], w: 66, h: 42 },
       top: { at: [-26, 0, 2], dir: [0.02, 1, 0.42], w: 118, h: 50 },
     }[name];
     const t = Math.tan(FOV * Math.PI / 360), d = Math.max(V.w / (2 * t * this.cam.aspect), V.h / (2 * t));
@@ -109,7 +110,7 @@ export class Scene {
     let l = this.labels.get(key);
     if (!l) { const d = document.createElement('div'); l = new CSS2DObject(d); this.s.add(l); this.labels.set(key, l); }
     if (l.txt !== text) { l.element.textContent = text; l.txt = text; }
-    const c = `tag ${cls}`; if (l.element.className !== c) { l.element.className = c; l.center.set({ test: 0, val: 0, range: 0, verdict: 0, price: 1, lane: 1, left: 1 }[cls] ?? 0.5, 0.5); }
+    const c = `tag ${cls}`; if (l.element.className !== c) { l.element.className = c; l.center.set({ test: 0, val: 0, range: 0, verdict: 0, liq: 0, price: 1, lane: 1, left: 1 }[cls] ?? 0.5, 0.5); }
     l.position.set(x, y, z); l.used = this.tick;
   }
   put(mesh, i, x, y, z, sx, sy, sz, color, ry = 0) {
@@ -125,6 +126,8 @@ export class Scene {
     this.tick = (this.tick || 0) + 1;
     const vis = m.candles.slice(-BARS), rg = bot.pos?.range || bot.range, pos = bot.pos;
     let lo = Math.min(...vis.map(c => c.l)), hi = Math.max(...vis.map(c => c.h));
+    const L = this.m.liqMap;
+    if (this.view === 'liq' && L) for (const x of [...L.up, ...L.down]) if (Math.abs(x.price / m.price - 1) < 0.07) { lo = Math.min(lo, x.price * 0.998); hi = Math.max(hi, x.price * 1.002); }
     if (pos) { lo = Math.min(lo, pos.sl0, pos.tp); hi = Math.max(hi, pos.sl0, pos.tp); }
     const pad = (hi - lo) * 0.05; lo -= pad; hi += pad;
     const k = this.hi ? 0.08 : 1; this.lo += (lo - this.lo) * k; this.hi += (hi - this.hi) * k;
@@ -132,7 +135,7 @@ export class Scene {
 
     this.drawCandles(vis); this.drawLanes(vis); this.drawGrid(vis);
     if (this.tick % 20 === 1) this.wallProfile(vis);
-    this.drawRange(rg); this.drawBook(now); this.drawTests(); this.drawPosition(pos); this.drawMacro();
+    this.drawRange(rg); this.drawBook(now); this.drawTests(); this.drawPosition(pos); this.drawLiq(L); this.drawMacro();
     this.flushTrades(now); this.drawParticles(now);
     this.bar(this.now, -0.2, BOOK_X - 0.6, this.y(m.price), 0, 0.14);
     this.label('px', px(m.price), BOOK_X - 0.4, this.y(m.price), 0.4, 'price');
@@ -245,6 +248,23 @@ export class Scene {
     });
     this.done(this.orbs, n);
     this.label('bs', `Wybicie ${up ? 'górą' : 'dołem'}: ${b.result.score.toFixed(0)}/100`, 2.2, clamp(base, -4, 4) + (n / 2 + 0.6) * step, 3.5, 'verdict');
+  }
+
+  // Belki likwidacji za strefą „teraz”: długość to wielkość skupiska. Te poza kadrem mają podpis przy krawędzi.
+  drawLiq(L) {
+    if (!L) return this.done(this.liqs, 0);
+    let n = 0; const z = -4.6, len = s => 0.4 + Math.min(1, s / L.max) * 16, quiet = this.bot.state === 'BREAK' && this.view !== 'liq', at = new Map([...L.longs, ...L.shorts].map(x => [x.price, x.size]));
+    for (const x of [...L.longs, ...L.shorts]) {
+      const y = this.y(x.price); if (Math.abs(y) > H / 2 + 0.3 || n >= 160 || x.size < L.max * 0.02) continue;
+      const w = len(x.size); this.put(this.liqs, n, 0.8 + w / 2, y, z, w, Math.max(0.16, L.step / (this.hi - this.lo) * H * 0.8), 1.1, COL.ink);
+      this.liqs.setColorAt(n++, this.c.lerp(this.dim, 0.62 * (1 - Math.min(1, x.size / L.max))));
+    }
+    this.done(this.liqs, n);
+    for (const [list, side, name] of [[L.up, 1, 'shortów'], [L.down, -1, 'longów']]) list.forEach((x, i) => {
+      if (i && this.view !== 'liq') return; const y = this.y(x.price), what = `Likwidacje ${name} ${px(x.price)}`;
+      if (Math.abs(y) <= H / 2 + 0.3) { if (!quiet) this.label(`lq${side}${i}`, what, 1.4 + len(at.get(x.price) || 0), y, z + 0.8, 'liq'); }
+      else if (!i) this.label(`lq${side}${i}`, `${side > 0 ? '↑' : '↓'} ${what} (${pct((x.price / this.m.price - 1) * 100)})`, 1.4, side * (H / 2 + 1.3), z, 'liq');
+    });
   }
 
   drawPosition(p) {

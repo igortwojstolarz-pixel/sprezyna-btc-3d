@@ -1,5 +1,6 @@
 // Dane rynkowe: Market trzyma stan, LiveFeed zasila go z Binance Futures, SimFeed z wymyślonego scenariusza.
 import { BAR, clamp } from './detector.js';
+import { liquidationMap, bingxMap, usable } from './liq.js';
 
 const REST = 'https://fapi.binance.com';
 const WS = 'wss://fstream.binance.com';
@@ -12,7 +13,7 @@ export class Market extends EventTarget {
     this.bids = new Map(); this.asks = new Map(); this.bookReady = false; this.best = null;
     this.price = 0; this.oi = null; this.oiT = 0; this.mark = 0; this.index = 0; this.funding = null; this.nextFunding = 0;
     this.secs = []; this.liqs = []; this.big = []; this.lastTradeT = 0; this.clock = 0; this.bigUsd = 500000;
-    this.sizes = [];
+    this.hourly = []; this.liqData = null; this.liqMap = null;
   }
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
   now() { return this.clock || Date.now(); }
@@ -106,6 +107,14 @@ export class Market extends EventTarget {
     };
     return { bid: find(this.bids), ask: find(this.asks) };
   }
+  // Mapa likwidacji: BingX, gdy dane są świeże, inaczej szacunek z open interest.
+  refreshLiq() {
+    if (!this.price || !this.candles.length) return;
+    if (usable(this.liqData, this.now())) { this.liqMap = bingxMap(this.liqData, this.price); return; }
+    const c = this.candles, first = c.find(k => this.oiByBar.has(k.t))?.t ?? Infinity;
+    const bars = [...this.hourly.filter(k => k.t + 3600000 <= first), ...c.filter(k => k.t >= first).map(k => ({ h: k.h, l: k.l, c: k.c, oi: k === this.current ? this.oi : this.oiByBar.get(k.t) }))];
+    this.liqMap = liquidationMap(bars, this.price);
+  }
   prune() {
     for (const m of [this.bids, this.asks]) for (const k of m.keys()) if (Math.abs(k / this.price - 1) > 0.03) m.delete(k);
   }
@@ -124,7 +133,7 @@ export class LiveFeed {
 
   async start() {
     await this.history();
-    this.openMarket(); this.openBook(); this.pollOI();
+    this.openMarket(); this.openBook(); this.pollOI(); this.loadLiq(); setInterval(() => this.loadLiq(), 120000);
     // Zapas na wypadek ciszy w strumieniu. Główny rytm nadają wiadomości WebSocket, bo timery w ukrytej karcie zwalniają.
     this.timer = setInterval(() => { this.backup(); this.heartbeat(); }, 2000);
   }
@@ -143,10 +152,22 @@ export class LiveFeed {
     if (!m.candles.length) { m.candles = list; }
     else for (const k of list) if (k.t >= m.current.t) m.candle(k, true); // po przerwie w połączeniu
     m.minutes = k1.map(k => parseK(k, st.serverTime));
+    if (!m.hourly.length) this.loadHourly();
     m.price = m.current.c; m.lastTradeT = m.lastTradeT || st.serverTime;
     // Próg „dużej” transakcji zależny od aktualnego obrotu.
     const usdPerMin = m.minutes.slice(-240).reduce((s, k) => s + k.v * k.c, 0) / 240;
     m.bigUsd = clamp(Math.round(usdPerMin * 0.08 / 50000) * 50000, 150000, 2000000);
+  }
+  // 20 dni świec godzinnych z open interest, tylko do szacunku likwidacji.
+  async loadHourly() {
+    try {
+      const [k, o] = await Promise.all([get(`/fapi/v1/klines?symbol=${SYM}&interval=1h&limit=500`), get(`/futures/data/openInterestHist?symbol=${SYM}&period=1h&limit=500`)]);
+      const oi = new Map(o.map(x => [x.timestamp - 3600000, +x.sumOpenInterest]));
+      this.m.hourly = k.map(x => ({ t: x[0], h: +x[2], l: +x[3], c: +x[4], oi: oi.get(x[0]) ?? null }));
+    } catch { /* szacunek obejdzie się samymi świecami 5 min */ }
+  }
+  async loadLiq() {
+    try { const r = await fetch(`data/liq.json?t=${Math.floor(Date.now() / 60000)}`); if (r.ok) this.m.liqData = await r.json(); } catch { /* zostaje poprzednia mapa */ }
   }
   applyMark(mark, index, fr, next) { const m = this.m; m.mark = +mark; m.index = +index; m.funding = +fr; m.nextFunding = +next; }
 

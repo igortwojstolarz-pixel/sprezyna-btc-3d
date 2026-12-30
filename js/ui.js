@@ -70,7 +70,7 @@ export class UI {
     html('steps', ['Szukam', 'Konsolidacja', 'Test wybicia', 'Long lub short'].map((s, i) => `<li${i === step ? ' aria-current="step"' : ''}><span>${s}</span></li>`).join(''));
     const [h, s] = this.story(); text('headline', h); text('story', s); document.title = `${px(m.price)} · ${STATES[st]}`;
 
-    this.breakout(); this.position(); this.range(); this.flow(); this.oi(c); this.macroPanel(now); this.dock();
+    this.breakout(); this.position(); this.range(); this.flow(); this.oi(c); this.liq(now); this.macroPanel(now); this.dock();
   }
 
   breakout() {
@@ -112,6 +112,17 @@ export class UI {
     facts('oiFacts', [['Otwarte pozycje', `${num(m.oi)} BTC (${big(m.oi * m.price)})`], ['Zmiana 15 min', q ? pct(q.oi, 2) : 'brak'], ['Zmiana 1 h', h ? pct(h.oi, 2) : 'brak'], d && ['Zmiana 24 h', pct(d.oi, 2)],
       ['Funding', `${pct(f, 4)} (${f >= 0 ? 'longi płacą shortom' : 'shorty płacą longom'})`], ['Rozliczenie fundingu za', dur(m.nextFunding - m.now())], m.index && ['Kontrakt względem indeksu', pct((m.mark / m.index - 1) * 100, 3)]]);
   }
+  liq(now) {
+    const { m } = this; if (performance.now() - (this.liqAt || -9e9) > 3000) { this.liqAt = performance.now(); m.refreshLiq(); }
+    const L = m.liqMap; if (!L || !(L.up.length || L.down.length)) { text('liqNote', 'Zbieram dane do mapy.'); html('liqList', ''); text('liqSrc', ''); return; }
+    const bx = L.source === 'bingx', u = L.up[0], d = L.down[0], amount = x => bx ? `siła ${num(x.size / L.top * 100)}` : `ok. ${big(x.size)}`;
+    const far = x => pct((x.price / m.price - 1) * 100, 1), pull = u && d ? (u.rank > d.rank * 1.3 ? ' Większe i bliższe skupisko jest na górze.' : d.rank > u.rank * 1.3 ? ' Większe i bliższe skupisko jest na dole.' : ' Obie strony są podobnie mocne.') : '';
+    text('liqNote', `${u ? `Nad ceną najważniejsze są likwidacje shortów przy ${px(u.price)} (${far(u)}). ` : ''}${d ? `Pod ceną likwidacje longów przy ${px(d.price)} (${far(d)}).` : ''}${pull}`);
+    const row = (x, n) => `<li><b>${px(x.price)}</b><span>${far(x)}, ${n}</span><em>${amount(x)}</em><i style="width:${(x.size / L.top * 100).toFixed(0)}%"></i></li>`, by = (a, b) => b.price - a.price;
+    html('liqList', [...L.up].sort(by).map(x => row(x, 'shorty')).join('') + `<li class="here">Cena ${px(m.price)}</li>` + [...L.down].sort(by).map(x => row(x, 'longi')).join(''));
+    text('liqSrc', bx ? `Źródło: model BingX, sprzed ${dur(now - L.updated)}. Siła 100 to najmocniejsze skupisko na liście, a nie kwota.`
+      : `Własny szacunek z open interest Binance przy założonej dźwigni od 10× do 100×. ${m.liqData?.status === 'error' ? 'BingX chwilowo nie odpowiada.' : m.liqData?.status === 'ok' ? 'Dane BingX są zbyt stare.' : 'Dane BingX nie są jeszcze podłączone.'}`);
+  }
   macroPanel(now) {
     const { macro } = this, b = macro.blocking(now), n = macro.next(now);
     text('macroNote', macro.error ?? (b ? `Wstrzymuję wejścia: ${b.title} (${hm(b.t)}).` : macro.stale(now) ? 'Kalendarz jest nieaktualny, więc bot może nie wiedzieć o najbliższej publikacji.' : n ? `Najbliżej: ${n.title} za ${dur(n.t - now)}. Wejścia wstrzymuję 15 minut przed ważną publikacją i 15 minut po niej.` : 'Do końca tygodnia nie ma już zaplanowanych publikacji z USA.'));
@@ -140,6 +151,8 @@ export const INFO = `
 <p>Stop trafia w głąb zakresu, cel to co najmniej 2,2 ryzyka. Gdy zysk zrówna się z ryzykiem, stop przechodzi na zero. Pozycja kończy się też po 90 minutach albo gdy świeca zamknie się z powrotem w zakresie. Wynik uwzględnia prowizję 0,05% za wejście i tyle samo za wyjście, ale nie poślizg ceny.</p>
 <h3>Co jest czym w 3D</h3>
 <ul><li>Żółta szklana bryła to konsolidacja, żółte kryształki to dotknięcia krawędzi, szare bryły to wcześniejsze konsolidacje.</li><li>Kulki lecące do ceny to transakcje: zielone kupno z dołu, czerwona sprzedaż z góry. Im większa kulka, tym więcej pieniędzy.</li><li>Słupki po prawej to arkusz zleceń. Rzędy w głąb pokazują, jak wyglądał przez ostatnie 80 sekund.</li><li>Szare słupki na tylnej ścianie to obrót na poszczególnych cenach.</li><li>Pasy na podłodze to delta, CVD i open interest (fioletowoniebieski).</li><li>Różowa brama to ważna publikacja makro. Czarna rozeta to likwidacja.</li></ul>
+<h3>Likwidacje</h3>
+<p>Czarne belki po prawej od świec pokazują, przy jakich cenach skupiają się likwidacje: nad ceną shortów, pod ceną longów. Dłuższa belka to większe skupisko. To zawsze model, bo giełdy nie podają cen likwidacji cudzych pozycji. Mapa jest podglądem i nie wpływa na decyzje bota.</p>
 <h3>Czego nie wiadomo</h3>
 <p>Progi i wagi dobrałem na podstawie opisanych metod, ale nie sprawdziłem ich na historii, bo miało nie być backtestu. Nie ma więc dowodu, że ta strategia zarabia. Konto na papierze jest po to, żeby się przekonać.</p>
 <p>Bot pracuje tylko wtedy, gdy karta jest otwarta. Otwartą pozycję po powrocie rozlicza według świec z czasu nieobecności.</p>

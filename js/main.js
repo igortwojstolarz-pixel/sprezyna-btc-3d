@@ -2,6 +2,7 @@ import { Market, LiveFeed, SimFeed, fetchMinutes } from './feed.js';
 import { Bot } from './bot.js';
 import { Macro } from './macro.js';
 import { UI, INFO } from './ui.js';
+import { Journal } from './journal.js';
 import { btc, num, hm, px } from './format.js';
 
 const $ = id => document.getElementById(id);
@@ -18,6 +19,8 @@ market.status = feed.status;
 const ui = new UI(market, bot, macro, feed);
 if (sim) { $('simBanner').hidden = false; $('bSim').hidden = true; }
 
+const journal = new Journal($('journal'), bot, sim);
+$('bJournal').onclick = $('bJournal2').onclick = () => { journal.render(); $('dlgJournal').showModal(); };
 $('infoBody').innerHTML = INFO;
 $('bInfo').onclick = () => $('dlgInfo').showModal();
 $('bSim').onclick = () => { location.search = '?symulacja'; };
@@ -44,7 +47,7 @@ async function boot() {
     const k = await fetchMinutes(from).catch(() => []); if (!k.length) break;
     bot.replayPosition(k); from = k[k.length - 1].t + 60000; if (k.length < 1000) break;
   }
-  bot.init(); ui.render(); setInterval(() => ui.render(), 500);
+  bot.init(); ui.render(); setInterval(() => { ui.render(); if ($('dlgJournal').open) journal.render(); }, 500);
   market.addEventListener('tick', () => { if (document.hidden) document.title = `${px(market.price)} · ${$('headline').textContent}`; });
   await scene();
 }
@@ -53,7 +56,7 @@ async function scene() {
   let S;
   try { const { Scene } = await import('./scene.js'); S = new Scene($('stage'), market, bot, macro); }
   catch (e) { console.error(e); const d = document.createElement('p'); d.className = 'fail'; d.textContent = 'Ta przeglądarka nie uruchomiła grafiki 3D (WebGL). Bot i opisy działają dalej. Włącz akcelerację sprzętową albo otwórz stronę w Chrome lub Edge.'; $('stage').append(d); return; }
-  const V = [['auto', 'Kamera automatyczna'], ['overview', 'Całość'], ['range', 'Konsolidacja'], ['break', 'Cena teraz'], ['flow', 'Arkusz zleceń'], ['lanes', 'Delta i OI'], ['top', 'Z góry']];
+  const V = [['auto', 'Kamera automatyczna'], ['overview', 'Całość'], ['range', 'Konsolidacja'], ['break', 'Cena teraz'], ['flow', 'Arkusz zleceń'], ['liq', 'Likwidacje'], ['lanes', 'Delta i OI'], ['top', 'Z góry']];
   const paint = () => [...$('views').children].forEach(b => b.setAttribute('aria-pressed', b.dataset.v === (S.auto ? 'auto' : S.view)));
   $('views').append(...V.map(([v, t]) => { const b = document.createElement('button'); b.dataset.v = v; b.textContent = t; b.onclick = () => { S.auto = v === 'auto'; S.auto ? S.direct() : S.goto(v); paint(); }; return b; }));
   S.onview = () => { S.view = ''; paint(); }; paint();
