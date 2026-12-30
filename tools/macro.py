@@ -1,5 +1,6 @@
 """Buduje data/macro.json: kalendarz publikacji z USA i nagłówki krypto (źródła, których przeglądarka nie może czytać sama)."""
 import json
+import os
 import pathlib
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -26,6 +27,15 @@ def get(url):
 
 def main():
     old = json.loads(OUT.read_text("utf-8")) if OUT.exists() else {"events": [], "news": [], "updated": None}
+    try:  # ostatnio opublikowana wersja jest nowsza niż ta z repozytorium
+        live = json.loads(get(os.environ["SITE"] + "data/macro.json"))
+        if live["updated"] > (old["updated"] or ""):
+            old = live
+        if (datetime.now(timezone.utc) - datetime.fromisoformat(live["updated"])).total_seconds() < 25 * 60:
+            OUT.write_text(json.dumps(live, ensure_ascii=False, indent=1), "utf-8")
+            return print("kalendarz jest świeży, nie pobieram ponownie")
+    except Exception as e:
+        print("brak opublikowanej wersji:", type(e).__name__)
     try:
         events = [{k: e.get(k, "") for k in ("title", "date", "impact", "forecast", "previous")}
                   for e in json.loads(get(CALENDAR)) if e.get("country") == "USD"]
