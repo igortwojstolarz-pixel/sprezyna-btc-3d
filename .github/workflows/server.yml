@@ -1,0 +1,42 @@
+name: Test instalacji na serwerze
+on:
+  push:
+    branches: [main]
+    paths: ["server/**", "js/bot.js", "js/feed.js", "js/remote.js", "js/detector.js", "js/macro.js", "tools/macro.py", "package.json", ".github/workflows/server.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Instalacja na czystym Ubuntu (symulacja)
+        run: sudo SRC="$PWD" SIM=1 SIM_BAR_MS=1500 ADDR=localhost CURL_OPTS=-k bash server/install.sh
+      - name: Pełna transakcja, restart i zachowane konto
+        run: |
+          get() { curl -fsSk "https://localhost$1"; }
+          count() { get /trades | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))'; }
+          for _ in $(seq 60); do [ "$(count)" -ge 1 ] && break; sleep 2; done
+          [ "$(count)" -ge 1 ] || { journalctl -u sprezyna -n 60 --no-pager; exit 1; }
+          before=$(get /state | python3 -c 'import json,sys; print(json.load(sys.stdin)["equity"])')
+          sudo systemctl kill -s KILL sprezyna; sleep 14
+          after=$(get /state | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["equity"]); assert d["log"], "pusty dziennik"')
+          echo "konto przed $before, po awarii $after, transakcji $(count)"
+          [ "$before" = "$after" ] && [ "$(count)" -ge 1 ]
+          [ "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/../../etc/passwd)" = 404 ]
+          [ "$(curl -sk -o /dev/null -w '%{http_code}' -X POST https://localhost/state)" = 404 ]
+          journalctl -u sprezyna -n 40 --no-pager
+          systemctl show sprezyna -p MemoryCurrent -p User
+      - name: Aktualizacja zostawia konto
+        run: |
+          sudo SRC="$PWD" SIM=1 SIM_BAR_MS=60000 ADDR=localhost CURL_OPTS=-k bash server/install.sh
+          curl -fsSk https://localhost/trades | python3 -c 'import json,sys; t=json.load(sys.stdin); assert len(t)>=1; print(len(t), "transakcji po aktualizacji")'
+      - name: Dane na żywo, jeśli Binance wpuszcza ten serwer
+        run: |
+          code=$(curl -s -o /dev/null -m 15 -w '%{http_code}' https://fapi.binance.com/fapi/v1/time || true)
+          echo "Binance: $code"
+          if [ "$code" != 200 ]; then echo "::notice::Binance odrzuca serwery GitHuba (kod $code), więc danych na żywo tu nie sprawdzono"; exit 0; fi
+          sudo ADDR=localhost CURL_OPTS=-k SRC="$PWD" bash server/install.sh; sleep 25
+          curl -fsSk https://localhost/state | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["state"], d["bad"]); assert not d["bad"]'

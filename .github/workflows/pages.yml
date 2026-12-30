@@ -2,6 +2,7 @@ name: Strona i dane makro
 on:
   push:
     branches: [main]
+    paths-ignore: ["server/**", ".github/workflows/server.yml"]
   schedule:
     - cron: "3-59/10 * * * *"
   workflow_dispatch:
