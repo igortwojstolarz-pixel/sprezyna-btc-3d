@@ -7,6 +7,7 @@ import { Market, SimFeed, LiveFeed } from './js/feed.js';
 import { Bot } from './js/bot.js';
 import { liquidationMap, liqPrice, bingxMap, usable } from './js/liq.js';
 import { journalStats, toCSV } from './js/journal.js';
+import { snapshot, RemoteBot } from './js/remote.js';
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { c ? pass++ : fail++; o.insertAdjacentHTML('beforeend', `<span class="${c ? '' : 'f'}">${c ? 'OK ' : 'BŁĄD'} ${n} ${x}</span>\n`); };
 let s = 7; const rnd = () => (s = (s * 1664525 + 1013904223) % 4294967296) / 4294967296;
@@ -77,5 +78,15 @@ for (const dir of [1, -1]) {
 { const tr = [100, -50, -50, 200].map((u, i) => ({ usd: u, r: u / 50, t0: i, t1: i + 1, dir: 1, entry: 1, exit: 2, reason: 'cel' })), J = journalStats(tr, 10200);
   ok('statystyki journala', J.start === 10000 && J.wins === 2 && J.winRate === 50 && J.pf === 3 && Math.abs(J.dd - 100 / 10100 * 100) < 1e-9 && J.avgR === 1);
   const csv = toCSV([{ ...tr[0], note: '=1+1; "x"' }]); ok('CSV: przecinki, cudzysłowy, bez formuł', csv.includes('100,00') && csv.includes(`"'=1+1; ""x"""`) && csv.split('\r\n').length === 2); }
+// Bot na serwerze
+{ const m = new Market(); m.price = 49000; let saved = null; const R = new RemoteBot(m, 'https://przyklad.invalid/', { load: () => ({ 5: 'moja notatka' }), save: v => { saved = { ...v }; } });
+  ok('przed pierwszym kontaktem strona wie, że nie ma danych', R.offline && !R.seen && R.health()[0] === 'bot na serwerze' && R.url === 'https://przyklad.invalid');
+  const src = { state: 'POS', range: { top: 2, bottom: 1 }, nearest: null, past: Array(20).fill({ t0: 1 }), fakes: [], brk: null, info: { poc: 1 }, equity: 10100, log: [{ t: 1, kind: 'info', text: 'x' }], cfg: { passScore: 70, riskPct: 1, inne: 1 }, ind: null,
+    pos: { dir: 1, entry: 48900, qty: 0.1, risk: 100, cost: 49, tp: 49200, sl: 48800 }, trades: [{ t0: 5, t1: 6, usd: 100 }], health: () => [] };
+  let ev = 0; R.addEventListener('state', () => ev++); const s = snapshot(src); R.apply(s, src.trades.map(t => ({ ...t })));
+  ok('stan z serwera odtworzony w przeglądarce', !R.offline && R.state === 'POS' && ev === 1 && R.equity === 10100 && R.cfg.passScore === 70 && R.past.length === 9 && !('trades' in s) && s.rev === '1-6');
+  ok('wynik otwartej pozycji liczony z bieżącej ceny', Math.abs(R.pnl().usd - (10 - (48900 + 49000) * 0.1 * 0.0005)) < 1e-9);
+  R.trades[0].note = 'nowa'; R.save(); ok('notatki zostają lokalnie i wracają do transakcji', saved[5] === 'nowa');
+  R.seen = Date.now() - 60000; ok('cisza serwera wykryta', R.offline); }
 o.append(`\n${pass} zaliczonych, ${fail} błędów`); document.title = `${pass}/${pass + fail}`;
 </script></html>

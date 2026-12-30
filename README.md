@@ -15,11 +15,27 @@ Wykrywa konsolidacje na BTCUSDT (Binance Futures, świece 5 min), sprawdza wybic
 | `js/feed.js` | Binance: świece, transakcje, arkusz, likwidacje, open interest; symulacja |
 | `js/macro.js`, `tools/macro.py` | kalendarz publikacji i nagłówki |
 | `js/liq.js`, `tools/liq.py` | mapa likwidacji: model BingX, zapasowo szacunek z open interest |
+| `server/`, `js/remote.js` | bot 24/7 na serwerze i jego podgląd na stronie |
 | `js/journal.js` | journal transakcji, statystyki, eksport CSV |
 | `js/scene.js`, `js/ui.js` | widok 3D, opisy i panele |
 
 GitHub Actions (`.github/workflows/pages.yml`) publikuje stronę i co 10 minut lub rzadziej odświeża dane o likwidacjach, a co około 30 minut kalendarz makro. GitHub wyłącza harmonogram po 60 dniach bez zmian w repozytorium, wtedy trzeba go włączyć ponownie w zakładce Actions.
 
+## Bot 24/7 na serwerze
+
+Wystarczy najmniejszy VPS z Ubuntu 24.04, publicznym adresem IPv4 i otwartymi portami 22, 80 i 443, w kraju, z którego Binance Futures odpowiada. Na serwerze:
+
+```
+curl -fsSL https://raw.githubusercontent.com/igortwojstolarz-pixel/sprezyna-btc-3d/main/server/install.sh | sudo bash
+```
+
+Skrypt najpierw sprawdza, czy Binance odpowiada, potem instaluje Node.js, usługę `sprezyna` i Caddy z certyfikatem HTTPS, a na końcu wypisuje adres. Ten adres wpisuje się w `data/server.json` i od tej chwili strona pokazuje bota z serwera. To samo polecenie aktualizuje kod i nie rusza konta.
+
+- Podgląd pracy: `journalctl -u sprezyna -f`
+- Ustawienia: `/etc/sprezyna.env`, potem `sudo systemctl restart sprezyna`
+- Konto i journal: `/var/lib/sprezyna/account.json`
+
+Serwer tylko udostępnia stan do odczytu. Nie ma żadnych kluczy, nie przyjmuje poleceń z sieci i handluje wyłącznie na papierze.
 ## Likwidacje z BingX
 
 BingX wymaga klucza API. Wystarczy klucz **tylko do odczytu**, bez handlu i wypłat. W repozytorium: Settings, Secrets and variables, Actions, dwa sekrety: `BINGX_KEY` i `BINGX_SECRET`. Nigdy nie wpisuj ich do plików, bo repozytorium jest publiczne. Bez klucza strona pokazuje własny szacunek i mówi o tym w panelu.
