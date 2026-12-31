@@ -17,6 +17,7 @@ Wykrywa konsolidacje na BTCUSDT (Binance Futures, świece 15 min), sprawdza wybi
 | `js/macro.js`, `tools/macro.py` | kalendarz publikacji i nagłówki |
 | `js/liq.js`, `tools/liq.py` | mapa likwidacji: model BingX, zapasowo szacunek z open interest |
 | `server/`, `js/remote.js` | bot 24/7 na serwerze i jego podgląd na stronie |
+| `js/notify.js`, `server/telefon.sh` | powiadomienia na telefon przez ntfy |
 | `js/journal.js` | journal transakcji, statystyki, eksport CSV |
 | `js/scene.js`, `js/ui.js` | widok 3D, opisy i panele |
 | `js/theme.js` | wersje wyglądu: Noc, Żar, Dzień |
@@ -33,6 +34,7 @@ curl -fsSL https://raw.githubusercontent.com/igortwojstolarz-pixel/sprezyna-btc-
 
 Skrypt najpierw sprawdza, czy Binance odpowiada, potem instaluje Node.js, usługę `sprezyna` i Caddy z certyfikatem HTTPS, a na końcu wypisuje adres. Ten adres wpisuje się w `data/server.json` i od tej chwili strona pokazuje bota z serwera. To samo polecenie aktualizuje kod i nie rusza konta.
 
+- Powiadomienia na telefon: `sudo sprezyna-telefon` pokazuje nazwę kanału w aplikacji [ntfy](https://ntfy.sh) i wysyła wiadomość próbną. Zakres ustawia `POWIADOMIENIA` w `/etc/sprezyna.env`: `wszystko`, `transakcje` albo `nie`
 - Podgląd pracy: `journalctl -u sprezyna -f`
 - Ustawienia: `/etc/sprezyna.env`, potem `sudo systemctl restart sprezyna`
 - Konto i journal: `/var/lib/sprezyna/account.json`

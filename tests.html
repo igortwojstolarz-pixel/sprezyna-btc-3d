@@ -9,6 +9,7 @@ import { liquidationMap, liqPrice, bingxMap, usable } from './js/liq.js';
 import { openShadow, stepShadow, barShadow, netR, shadowStats, testPower } from './js/shadow.js';
 import { Journal, journalStats, toCSV, shadowsCSV } from './js/journal.js';
 import { snapshot, RemoteBot } from './js/remote.js';
+import { compose, Phone } from './js/notify.js';
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { c ? pass++ : fail++; o.insertAdjacentHTML('beforeend', `<span class="${c ? '' : 'f'}">${c ? 'OK ' : 'BŁĄD'} ${n} ${x}</span>\n`); };
 let s = 7; const rnd = () => (s = (s * 1664525 + 1013904223) % 4294967296) / 4294967296;
@@ -137,6 +138,14 @@ for (const dir of [1, -1]) {
 { const old = { usd: -27, r: -1, t0: 1, t1: 2, dir: 1, entry: 1, exit: 1, reason: 'stop loss' }, root = document.createElement('div'), b = { trades: [old, { ...old, tf: MIN, r: 2, usd: 50 }], shadows: [], equity: 10023, m: { price: 1 } }, J = new Journal(root, b, false);
   J.render(); ok('stara transakcja 5 min zostaje w journalu z dopiskiem', root.textContent.split('świece 5 min').length === 2 && root.textContent.includes('2'));
   ok('zapytania i strumienie używają jednego interwału', MIN === 15 && TF === '15m' && BAR === 900000); }
+// Powiadomienia na telefon
+{ const sent = [], codes = [], waits = []; let clock = 0; const mk = (x = {}) => new Phone({ topic: 'sprezyna-abcdefgh234567', level: 'wszystko', now: () => clock, wait: async ms => { waits.push(ms); clock += ms; }, post: async (u, o) => { const c = codes.shift() ?? 200; if (!c) throw new Error('sieć'); if (c === 200) sent.push({ u, ...JSON.parse(o.body) }); return { status: c }; }, ...x });
+  const p = mk(); await p.push('range', 'x'); await p.push('loss', 'Zamknięcie po przerwie'); ok('telefon: po restarcie bez powtórek, ale z rozliczoną pozycją', sent.length === 1 && sent[0].title === 'Pozycja zamknięta na minus' && sent[0].u === 'https://ntfy.sh/' && !('at' in sent[0]));
+  p.ready = true; sent.length = 0; await p.push('enter', 'LONG na papierze'); await p.push('enter', 'SHORT na papierze'); await p.push('info', 'nic'); await p.push('ghost', 'nic'); ok('telefon: wejścia głośno, zwykłe wpisy wcale', sent.map(x => x.title).join() === 'Long otwarty,Short otwarty' && sent[0].priority === 4);
+  sent.length = 0; await p.push('range', 'a'); await p.push('range', 'b'); clock += 3600000; await p.push('range', 'c'); ok('telefon: konsolidacja najwyżej raz na godzinę', sent.map(x => x.message).join() === 'a,c');
+  sent.length = 0; codes.push(0, 503, 429); await p.push('win', 'd'); ok('telefon: brak sieci, ponawia aż dojdzie', sent.length === 1 && waits.length === 3 && !p.queue.length); codes.push(400); await p.push('win', 'e'); await p.push('win', 'f'); ok('telefon: błędna wiadomość nie blokuje następnych', sent.map(x => x.message).join() === 'd,f');
+  sent.length = 0; codes.push(...Array(40).fill(0)); await p.push('win', 'g'); codes.length = 0; ok('telefon: po 15 minutach ciszy odpuszcza', !sent.length && !p.queue.length);
+  ok('telefon: tylko transakcje albo nic', compose('break', 'x', 'transakcje') === null && !!compose('win', 'x', 'transakcje') && compose('win', 'x', 'nie') === null && !mk({ topic: '' }).on && !mk({ level: 'nie' }).on); }
 // Bot na serwerze
 { const m = new Market(); m.price = 49000; let saved = null; const R = new RemoteBot(m, 'https://przyklad.invalid/', { load: () => ({ 5: 'moja notatka' }), save: v => { saved = { ...v }; } });
   ok('przed pierwszym kontaktem strona wie, że nie ma danych', R.offline && !R.seen && R.health()[0] === 'bot na serwerze' && R.url === 'https://przyklad.invalid');
