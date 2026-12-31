@@ -99,10 +99,8 @@ EOF
   step "Adres HTTPS"
   if [ -z "$ADDR" ]; then
     ip=$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')
-    # Nazwa od dostawcy, jeśli wskazuje na ten serwer. W przeciwnym razie darmowa nazwa sslip.io.
-    name=$(getent hosts "$ip" | awk '{print $2; exit}' || true)
-    case "$name" in *.*) [ "$(getent ahostsv4 "$name" | awk '{print $1; exit}')" = "$ip" ] && ADDR=$name ;; esac
-    [ -n "$ADDR" ] || ADDR="${ip//./-}.sslip.io"
+    # Darmowa nazwa wskazująca na ten adres IP. Nazwa z samego serwera bywa niewidoczna z internetu (/etc/hosts).
+    ADDR="${ip//./-}.sslip.io"
   fi
   apt-get -o DPkg::Lock::Timeout=300 install -y -qq caddy >/dev/null
   if [ -f /etc/caddy/Caddyfile ] && ! grep -q '^# sprezyna' /etc/caddy/Caddyfile; then cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.przed-sprezyna; fi
