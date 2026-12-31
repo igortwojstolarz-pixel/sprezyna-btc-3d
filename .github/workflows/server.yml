@@ -2,7 +2,7 @@ name: Test instalacji na serwerze
 on:
   push:
     branches: [main]
-    paths: ["server/**", "js/bot.js", "js/feed.js", "js/remote.js", "js/shadow.js", "js/detector.js", "js/macro.js", "tools/macro.py", "package.json", ".github/workflows/server.yml"]
+    paths: ["server/**", "js/bot.js", "js/feed.js", "js/remote.js", "js/shadow.js", "js/notify.js", "js/detector.js", "js/macro.js", "tools/macro.py", "package.json", ".github/workflows/server.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,7 +21,19 @@ jobs:
           for a in 10.1.1.174 172.16.0.1 172.31.9.9 192.168.1.2 100.64.0.1 127.0.0.1; do private "$a" || exit 1; done
           for a in 89.25.173.46 172.32.0.1 100.128.0.1 101.1.1.1 localhost; do if private "$a"; then exit 1; fi; done
       - name: Instalacja na czystym Ubuntu (symulacja)
-        run: sudo SRC="$PWD" SIM=1 SIM_BAR_MS=1500 ADDR=localhost CURL_OPTS=-k bash server/install.sh
+        run: |
+          set -o pipefail
+          cat > /tmp/ntfy.py <<'EOF'
+          import http.server
+          class H(http.server.BaseHTTPRequestHandler):
+              def do_POST(self):
+                  body = self.rfile.read(int(self.headers['content-length'])).decode()
+                  open('/tmp/ntfy.log', 'a').write(body + '\n'); self.send_response(200); self.end_headers()
+              def log_message(self, *a): pass
+          http.server.HTTPServer(('127.0.0.1', 9911), H).serve_forever()
+          EOF
+          nohup python3 /tmp/ntfy.py >/dev/null 2>&1 &
+          sudo SRC="$PWD" SIM=1 SIM_BAR_MS=1500 ADDR=localhost NTFY_URL=http://127.0.0.1:9911 CURL_OPTS=-k bash server/install.sh | sed 's/sprezyna-[a-z2-9]\{14\}/sprezyna-***/'
       - name: Pełna transakcja, restart i zachowane konto
         run: |
           get() { curl -fsSk "https://localhost$1"; }
@@ -38,9 +50,25 @@ jobs:
           get /shadows | python3 -c 'import json,sys; s=json.load(sys.stdin); print(len(s), "odrzuconych, wyniki:", [round(x["r"], 2) for x in s if x["r"] is not None]); assert s, "brak śledzenia odrzuconych wybić"'
           journalctl -u sprezyna -n 40 --no-pager
           systemctl show sprezyna -p MemoryCurrent -p User
+      - name: Powiadomienia na telefon (na udawany serwer ntfy)
+        run: |
+          python3 - <<'EOF'
+          import json, re
+          m = [json.loads(l) for l in open('/tmp/ntfy.log')]; t = [x['title'] for x in m]
+          print(*[f"{x.get('priority', 3)} {x['title']}: {x['message']}" for x in m], sep='\n')
+          assert 'Sprężyna' in t, 'brak wiadomości próbnej'
+          assert 'Long otwarty' in t and 'Pozycja zamknięta na plus' in t and 'Retest' in t, t
+          assert len({x['topic'] for x in m}) == 1 and re.fullmatch('sprezyna-[a-z2-9]{14}', m[0]['topic']), 'zła nazwa kanału'
+          EOF
+          topic=$(sudo sed -n 's/^NTFY_TOPIC=//p' /etc/sprezyna.env); echo "$topic" > /tmp/topic; [ "$(stat -c %a /etc/sprezyna.env)" = 600 ]
+          curl -fsSk https://localhost/state > /tmp/state; sudo journalctl -u sprezyna --no-pager > /tmp/dziennik
+          if grep -q "$topic" /tmp/state /tmp/dziennik; then echo "nazwa kanału wyciekła"; exit 1; fi
+          grep -q '"phone":true' /tmp/state
       - name: Aktualizacja zostawia konto
         run: |
-          sudo SRC="$PWD" SIM=1 SIM_BAR_MS=60000 CURL_OPTS=-k bash server/install.sh
+          set -o pipefail
+          sudo SRC="$PWD" SIM=1 SIM_BAR_MS=60000 CURL_OPTS=-k bash server/install.sh | sed 's/sprezyna-[a-z2-9]\{14\}/sprezyna-***/'
+          [ "$(sudo sed -n 's/^NTFY_TOPIC=//p' /etc/sprezyna.env)" = "$(cat /tmp/topic)" ]
           curl -fsSk https://localhost/trades | python3 -c 'import json,sys; t=json.load(sys.stdin); assert len(t)>=1; print(len(t), "transakcji po aktualizacji")'
       - name: Dane na żywo, jeśli Binance wpuszcza ten serwer
         run: |
