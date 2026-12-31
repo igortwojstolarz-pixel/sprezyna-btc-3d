@@ -219,7 +219,7 @@ export class Bot extends EventTarget {
     if (p.dir * (price - p.tp) >= 0) return this.exit(p.tp, 'cel osiągnięty');
     if (!p.be && p.dir * (price - p.entry) >= p.risk) {
       p.be = true; p.sl = p.entry + p.dir * p.cost; this.save();
-      this.say('info', `Zysk równy ryzyku. Stop przesunięty na zero (${px(p.sl)}, z prowizją).`);
+      this.say('stop', `Zysk równy ryzyku. Stop przesunięty na zero (${px(p.sl)}, z prowizją).`);
     }
     const ev = this.macro.blocking(this.m.now(), 2 * 60000, 0);
     if (ev) this.exit(price, `za chwilę publikacja makro: ${ev.title}`);

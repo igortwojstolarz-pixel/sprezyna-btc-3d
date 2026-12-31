@@ -32,7 +32,7 @@ $('infoBody').innerHTML = INFO(!!server);
 if (server) { $('iPass').disabled = $('iRisk').disabled = true; $('bReset').hidden = true; $('setNote').hidden = false; }
 $('bInfo').onclick = () => $('dlgInfo').showModal();
 $('bSim').onclick = () => { location.search = '?symulacja'; };
-$('bSet').onclick = () => { sync(); $('dlgSet').showModal(); };
+$('bSet').onclick = () => { sync(); $('phoneNote').textContent = !server ? 'Działają tylko z botem na serwerze.' : bot.phone ? 'Włączone. Bot wysyła je z serwera do aplikacji ntfy.' : 'Wyłączone na serwerze.'; $('dlgSet').showModal(); };
 $('looks').append(...Object.entries(LOOKS).map(([id, t]) => {
   const b = document.createElement('button'), i = document.createElement('i'); b.type = 'button'; b.dataset.id = id; b.setAttribute('aria-pressed', id === look);
   i.append(...['fog', 'buy', 'sell', 'range', 'oi'].map(k => { const c = document.createElement('b'); c.style.background = t.scene[k]; return c; })); b.append(i, t.name);

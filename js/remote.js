@@ -39,7 +39,7 @@ export class RemoteBot extends EventTarget {
     if (shadows) { this.shadows = shadows; this.srev = s.srev; }
     const was = this.state;
     if (trades) { this.trades = trades; this.rev = s.rev; for (const t of trades) if (this.notes[t.t0]) t.note = this.notes[t.t0]; }
-    for (const k of ['state', 'range', 'nearest', 'past', 'fakes', 'brk', 'pos', 'retest', 'retests', 'info', 'equity', 'log', 'cfg', 'bad', 'started', 'sim']) this[k] = s[k] ?? null;
+    for (const k of ['state', 'range', 'nearest', 'past', 'fakes', 'brk', 'pos', 'retest', 'retests', 'info', 'equity', 'log', 'cfg', 'bad', 'started', 'sim', 'phone']) this[k] = s[k] ?? null;
     this.seen = Date.now();
     if (was !== this.state) this.dispatchEvent(new CustomEvent('state', { detail: this.state }));
   }
