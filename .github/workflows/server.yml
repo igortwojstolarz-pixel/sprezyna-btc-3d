@@ -12,6 +12,14 @@ jobs:
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
+      - name: Wybór adresu serwera za NAT
+        run: |
+          source <(sed '$d' server/install.sh); CADDY=$(mktemp)
+          pub=$(pick_addr); echo "nowa instalacja: $pub"; [[ "$pub" == *.sslip.io ]]; if private "$pub"; then exit 1; fi
+          printf '# sprezyna\n10-1-1-174.sslip.io {\n}\n' > "$CADDY"; [ "$(pick_addr)" = "$pub" ]
+          printf '# sprezyna\n89-25-173-46.sslip.io {\n}\n' > "$CADDY"; [ "$(pick_addr)" = 89-25-173-46.sslip.io ]
+          for a in 10.1.1.174 172.16.0.1 172.31.9.9 192.168.1.2 100.64.0.1 127.0.0.1; do private "$a" || exit 1; done
+          for a in 89.25.173.46 172.32.0.1 100.128.0.1 101.1.1.1 localhost; do if private "$a"; then exit 1; fi; done
       - name: Instalacja na czystym Ubuntu (symulacja)
         run: sudo SRC="$PWD" SIM=1 SIM_BAR_MS=1500 ADDR=localhost CURL_OPTS=-k bash server/install.sh
       - name: Pełna transakcja, restart i zachowane konto
@@ -32,7 +40,7 @@ jobs:
           systemctl show sprezyna -p MemoryCurrent -p User
       - name: Aktualizacja zostawia konto
         run: |
-          sudo SRC="$PWD" SIM=1 SIM_BAR_MS=60000 ADDR=localhost CURL_OPTS=-k bash server/install.sh
+          sudo SRC="$PWD" SIM=1 SIM_BAR_MS=60000 CURL_OPTS=-k bash server/install.sh
           curl -fsSk https://localhost/trades | python3 -c 'import json,sys; t=json.load(sys.stdin); assert len(t)>=1; print(len(t), "transakcji po aktualizacji")'
       - name: Dane na żywo, jeśli Binance wpuszcza ten serwer
         run: |
