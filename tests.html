@@ -6,7 +6,8 @@ import { BAR, CFG, indicators, detectRange, breakoutTests, tradePlan, volumeProf
 import { Market, SimFeed, LiveFeed } from './js/feed.js';
 import { Bot } from './js/bot.js';
 import { liquidationMap, liqPrice, bingxMap, usable } from './js/liq.js';
-import { journalStats, toCSV } from './js/journal.js';
+import { openShadow, stepShadow, barShadow, netR, shadowStats, testPower } from './js/shadow.js';
+import { journalStats, toCSV, shadowsCSV } from './js/journal.js';
 import { snapshot, RemoteBot } from './js/remote.js';
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { c ? pass++ : fail++; o.insertAdjacentHTML('beforeend', `<span class="${c ? '' : 'f'}">${c ? 'OK ' : 'BŁĄD'} ${n} ${x}</span>\n`); };
@@ -47,10 +48,47 @@ for (const dir of [1, -1]) {
   const n = dir > 0 ? 'long' : 'short', kinds = b.log.map(l => l.kind);
   ok(`${n}: konsolidacja wykryta na starcie`, start === 'RANGE'); ok(`${n}: fałszywe wybicie rozpoznane`, kinds.includes('fake'));
   ok(`${n}: jedna transakcja w dobrą stronę`, b.trades.length === 1 && b.trades[0].dir === dir, JSON.stringify(b.trades[0]));
-  const T0 = b.trades[0]; ok(`${n}: journal ma komplet danych`, T0 && T0.bars.length > 20 && T0.tests.length === 10 && T0.ctx.length >= 3 && T0.mfe >= T0.r && T0.mae <= 0 && T0.fees > 0, T0 && `mfe ${T0.mfe.toFixed(2)} mae ${T0.mae.toFixed(2)}, ${JSON.stringify(T0).length} znaków`);
+  const T0 = b.trades[0]; ok(`${n}: journal ma komplet danych`, T0 && T0.bars.length > 20 && T0.tests.length === 11 && T0.ctx.length >= 3 && T0.mfe >= T0.r && T0.mae <= 0 && T0.fees > 0, T0 && `mfe ${T0.mfe.toFixed(2)} mae ${T0.mae.toFixed(2)}, ${JSON.stringify(T0).length} znaków`);
   ok(`${n}: saldo zgadza się z transakcjami`, Math.abs(10000 + b.trades.reduce((s, x) => s + x.usd, 0) - b.equity) < 1e-6);
+  const G = b.shadows; ok(`${n}: fałszywe wybicie śledzone dalej`, G.length >= 1 && G[0].kind === 'fake' && G[0].dir === dir && Number.isFinite(G[0].r), G.map(g => `${g.kind} ${g.r?.toFixed(2)} ${g.reason}`).join('; '));
+  ok(`${n}: transakcja nie ma ducha, konto liczy tylko transakcje`, !G.some(g => g.kind === 'reject' && Math.abs(g.t - T0.t0) < 1000));
+  ok(`${n}: spot i płynność mierzone`, m.spotShare(m.current.t) != null && m.liquidity().spread < CFG.maxSpread && m.liquidity().ratio > 0.5, `${m.liquidity().ratio?.toFixed(2)}`);
   o.append(seen.join(' > ') + '\n' + b.log.map(l => '   ' + l.text).reverse().join('\n') + '\n');
 }
+// Order flow i open interest jako warunek
+{ const K = { o: 99, h: 107, l: 98, c: 106, v: 260, tb: 170 }, good = { ...base, candle: K, cvdNow: 90, oiPct: 0.4, imbalance: 0.2, ofi: 0.2, liqShare: 0.01, spot: 0.3 }, ids = x => breakoutTests(x).against.map(a => a.id).join();
+  ok('mocne wybicie nie ma blokad', ids(good) === '');
+  const noFlow = { ...good, candle: { ...K, tb: 125 }, cvdNow: -40, ofi: -0.1 }, a = breakoutTests(noFlow); ok('bez order flow nie ma wejścia mimo oceny', ids(noFlow) === 'flow' && a.score >= CFG.passScore, a.score.toFixed(0));
+  const thin = { ...good, candle: { ...K, tb: 135 }, cvdNow: 0, ofi: 0 }; ok('sama lekko dodatnia delta nie wystarczy', ids(thin) === 'flow');
+  const noOI = { ...good, oiPct: -0.1 }, z = breakoutTests(noOI); ok('spadający open interest blokuje mimo oceny', ids(noOI) === 'oi' && z.score >= CFG.passScore, z.score.toFixed(0));
+  ok('brak open interest też blokuje', ids({ ...good, oiPct: null }) === 'oi');
+  ok('spot przeciwny wybiciu obniża ocenę, brak spotu nie', breakoutTests({ ...good, spot: -0.3 }).score < breakoutTests(good).score - 5 && Math.abs(breakoutTests({ ...good, spot: null }).score - breakoutTests(good).score) < 2);
+  ok('short: warunki są lustrem', ids({ ...good, dir: -1, price: 94, candle: { o: 101, h: 102, l: 93, c: 94, v: 260, tb: 90 }, cvdNow: -90, ofi: -0.2, imbalance: -0.2, spot: -0.3 }) === ''); }
+// Płynność i spot
+{ const m = new Market(); m.price = 50000; m.bookReady = true; const book = q => { m.bids = new Map([[49999.9, q], [49980, q]]); m.asks = new Map([[50000.1, q], [50020, q]]); };
+  book(10); for (let i = 0; i < 100; i++) m.bookTop(i * 2000); const a = m.liquidity(); book(1); for (let i = 100; i < 106; i++) m.bookTop(i * 2000); const b = m.liquidity();
+  ok('zwykły arkusz i pusty arkusz rozróżnione', Math.abs(a.ratio - 1) < 1e-9 && b.ratio < CFG.minDepth && a.spread < CFG.maxSpread, b.ratio.toFixed(2));
+  m.bids = new Map([[49990, 9]]); m.asks = new Map([[50010, 9]]); for (let i = 106; i < 112; i++) m.bookTop(i * 2000); ok('szeroki spread wykryty', m.liquidity().spread > CFG.maxSpread);
+  m.clock = 100000; m.setSpot(0, 10, 8, 50000, 99000); const live = m.spotShare(0); m.clock = 200000; ok('spot: przewaga kupna, a stare dane pominięte', Math.abs(live - 0.6) < 1e-9 && m.spotShare(0) === null); }
+// Duchy
+{ const plan = { dir: 1, entry: 50000, sl: 49900, tp: 50220, risk: 100, cost: 50 }, mk = (k = 'reject', x = {}) => openShadow(k, plan, 0, { why: ['oi'], edge: 49990, ...x }), at = (p, t = 1000) => ({ t, h: p, l: p, c: p });
+  let g = mk(); ok('duch: stop liczy prowizję', stepShadow(g, at(49890)) && g.reason === 'stop loss' && Math.abs(g.r - (-110 - (50000 + 49890) * 0.0005) / 150) < 1e-9, g.r.toFixed(2));
+  g = mk(); stepShadow(g, { t: 1000, h: 50300, l: 49800, c: 50000 }); ok('duch: stop i cel w jednej świecy to stop', g.reason === 'stop loss' && g.exit === 49900);
+  g = mk(); stepShadow(g, at(50110)); const be = g.sl; stepShadow(g, at(50040, 2000)); ok('duch: po zysku 1R stop na zero', be === 50050 && g.reason === 'stop na zero' && Math.abs(g.r) < 0.1);
+  g = mk(); stepShadow(g, at(50230)); const r0 = g.r; stepShadow(g, at(50700, 2000)); ok('duch: cel, a potem dalej mierzy ruch', g.exit === 50220 && g.r === r0 && Math.abs(g.best - 7) < 1e-9 && !g.done);
+  stepShadow(g, at(50000, 91 * 60000)); ok('duch: po 90 minutach koniec śledzenia', g.done && g.r === r0 && !stepShadow(g, at(1)));
+  g = mk(); ok('duch: 90 minut bez rozstrzygnięcia', stepShadow(g, at(50020, 90 * 60000)) && g.reason === 'minęło 90 minut' && g.done);
+  g = mk(); const f = mk('fake'); ok('duch: powrót do zakresu kończy odmowę, nie pułapkę', barShadow(g, { t: 0, c: 49980 }) && !barShadow(f, { t: 0, c: 49980 }) && g.t1 === BAR);
+  const S = [{ ...mk(), r: -1, tests: [{ name: 'A', s: 0.1 }] }, { ...mk(), r: 2, why: ['oi', 'score'], tests: [{ name: 'A', s: 0.9 }] }, { ...mk('fake'), r: -1, why: [] }, mk()], T = shadowStats(S), P = testPower([{ r: 1, tests: [{ name: 'A', s: 1 }] }], S)[0];
+  ok('statystyki odmów i testów', T.reject.n === 2 && T.reject.avg === 0.5 && T.fake.n === 1 && T.open === 1 && T.why.find(w => w.id === 'oi').n === 2 && T.why.find(w => w.id === 'score').n === 1 && P.pass.n === 2 && P.pass.avg === 1.5 && P.fail.avg === -1);
+  ok('CSV odmów', shadowsCSV(S).split('\r\n').length === 5);
+  const m = new Market(); m.candles = [{ t: 0, c: 100, closed: true }]; let served = 0; const t0 = Math.floor(Date.now() / 60000) * 60000 - 10 * 60000;
+  const b = new Bot(m, {}, { load: () => ({ shadows: [{ ...mk(), t: t0, checked: t0 }] }), save() {} }); await b.catchUp(async from => { served++; return [0, 1, 2].map(i => ({ t: from + i * 60000, h: i === 1 ? 50300 : 50010, l: 49990, c: 50000 })); });
+  ok('duch rozliczony po przerwie w pracy', served === 1 && b.shadows[0].reason === 'cel osiągnięty' && b.log[0].kind === 'ghost', b.log[0]?.text); }
+// Odmowa przy zamknięciu świecy tworzy ducha, a konto zostaje bez zmian
+{ const m = new Market(), b = new Bot(m, { blocking: () => null }, { load: () => ({}), save() {} }); m.price = 50100; m.clock = BAR; m.candles = [{ t: 0, o: 1, h: 50110, l: 49990, c: 50100, v: 10, tb: 1, closed: true }]; m.minutes = [];
+  const rg = { t0: 0, t1: 0, top: 50000, bottom: 49700, width: 300 }; Object.assign(b, { state: 'BREAK', range: rg, info: { cvdLo: 0, cvdHi: 1 }, ind: { atr: [60] }, brk: { dir: 1, t: 0, bars: CFG.maxWaitBars - 1, atr: 60, edge: 50000, oi0: 100, ext: 50100 } }); m.setOI(m.now(), 99);
+  b.judge(m.candles[0], false); const g = b.shadows[0]; ok('odmowa zapisuje powody i plan', b.state === 'SCAN' && b.equity === 10000 && !b.trades.length && g?.kind === 'reject' && g.why.includes('oi') && g.why.includes('flow') && g.entry === 50100 && g.tests.length === 11, g?.why.join()); }
 // Pozycja, gdy karta była zamknięta
 { const m = new Market(); m.candles = [{ t: 0, c: 100, closed: true }]; const P = { dir: 1, entry: 100, sl: 95, sl0: 95, tp: 111, risk: 5, cost: 0.1, qty: 1, t: 0, checked: 0, range: {} };
   const mk = () => { const b = new Bot(m, {}, { load: () => ({ pos: { ...P } }), save() {} }); return b; };
@@ -86,6 +124,7 @@ for (const dir of [1, -1]) {
   let ev = 0; R.addEventListener('state', () => ev++); const s = snapshot(src); R.apply(s, src.trades.map(t => ({ ...t })));
   ok('stan z serwera odtworzony w przeglądarce', !R.offline && R.state === 'POS' && ev === 1 && R.equity === 10100 && R.cfg.passScore === 70 && R.past.length === 9 && !('trades' in s) && s.rev === '1-6');
   ok('wynik otwartej pozycji liczony z bieżącej ceny', Math.abs(R.pnl().usd - (10 - (48900 + 49000) * 0.1 * 0.0005)) < 1e-9);
+  ok('stary serwer bez duchów nie psuje strony', !R.old && Array.isArray(R.shadows)); { const { srev, ...old } = s; R.apply(old, null); ok('strona rozpoznaje serwer sprzed aktualizacji', R.old); R.apply({ ...s, srev: '1-1-1-1' }, null, [{ r: 1 }]); ok('duchy z serwera odczytane', !R.old && R.shadows.length === 1); }
   R.trades[0].note = 'nowa'; R.save(); ok('notatki zostają lokalnie i wracają do transakcji', saved[5] === 'nowa');
   R.seen = Date.now() - 60000; ok('cisza serwera wykryta', R.offline); }
 o.append(`\n${pass} zaliczonych, ${fail} błędów`); document.title = `${pass}/${pass + fail}`;

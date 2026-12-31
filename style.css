@@ -140,4 +140,7 @@ dialog label { display: block; margin-top: 18px; font-weight: 550; } dialog outp
 .jd line { stroke-width: 2; } .jd line.tp { stroke: var(--buy); } .jd line.sl { stroke: var(--sell); } .jd line.en { stroke: var(--ink); stroke-dasharray: 5 4; } .jd circle { stroke: var(--ink); stroke-width: 2; fill: var(--ink); } .jd circle.ex { fill: #fff; }
 .jd .why { list-style: none; padding: 0; } .jd .why li { display: grid; grid-template-columns: 18px 1fr auto; gap: 4px; margin: 0; padding: 3px 0; } .jd .why b { font-weight: 550; text-align: right; }
 .why li::before { font-weight: 700; } .why .ok::before { content: "✓"; color: var(--buy); } .why .mid::before { content: "~"; } .why .no::before { content: "✕"; color: var(--sell); } .why .na::before { content: "?"; }
+.tag.ghost { background: var(--paper); text-shadow: none; padding: 1px 6px; border-radius: 3px; box-shadow: inset 0 0 0 1px #8b9aa8; }
+#log .ghost { color: var(--soft); }
+.jtabs { display: flex; flex-wrap: wrap; gap: 5px; margin: 4px 0 14px; } .jlist article.jrow:hover { background: none; } #journal table { margin: 6px 0 4px; font-size: 15px; } #journal td, #journal th { padding: 5px 14px 5px 0; border-top: 1px solid var(--line); } #journal tr:first-child th { border: 0; } #journal .jbar h3 { margin: 6px 0 0; }
 @media (max-width: 900px) { .jd { grid-template-columns: 1fr; } .jrow { grid-template-columns: 1fr auto auto; } .jrow .why1 { grid-column: 1 / -1; grid-row: 3; } .jrow > :nth-child(3) { grid-column: 1; grid-row: 2; } dialog { padding: 16px; } }
