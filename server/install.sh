@@ -124,7 +124,7 @@ $ADDR {
 EOF
   if command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; fi
   systemctl enable -q caddy
-  systemctl restart caddy
+  start_caddy || { journalctl -u caddy -n 25 --no-pager; die "Bot działa, ale serwer HTTPS (Caddy) nie wystartował. Powód jest w liniach powyżej."; }
   if wait_for "https://$ADDR/state" ${CURL_OPTS:-}; then
     printf '\nGOTOWE. Adres bota: https://%s\nPodaj ten adres, żeby podłączyć stronę.\n' "$ADDR"
     sprezyna-telefon || true
@@ -151,6 +151,17 @@ pick_addr() {
     done
   fi
   [ -z "$ip" ] || echo "${ip//./-}.sslip.io"
+}
+
+# Zaraz po instalacji Caddy czasem nie wstaje za pierwszym razem, więc próbuje kilka razy i pokazuje powód.
+start_caddy() {
+  local i
+  for i in 1 2 3 4 5; do
+    if systemctl restart caddy 2>/dev/null; then return 0; fi
+    echo "Caddy nie wystartował (próba $i): $(journalctl -u caddy -n 40 --no-pager -o cat | grep -iE 'error|failed|in use' | tail -n 2 | cut -c1-300 || true)"
+    sleep 4; systemctl reset-failed caddy || true
+  done
+  return 1
 }
 
 wait_for() { for _ in $(seq 45); do curl -fsS -m 5 -o /dev/null "$@" 2>/dev/null && return 0; sleep 2; done; return 1; }
