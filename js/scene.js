@@ -1,4 +1,4 @@
-// Scena 3D. Oś X to czas (1 jednostka = świeca 5 min, x=0 to teraz), Y to cena, Z to warstwy danych.
+// Scena 3D. Oś X to czas (1 jednostka = jedna świeca, x=0 to teraz), Y to cena, Z to warstwy danych.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
@@ -54,7 +54,7 @@ export class Scene {
     this.rings = inst(24, { lit: false, transparent: true, opacity: 0.85, depthWrite: false }, new THREE.TorusGeometry(1, 0.03, 6, 56)); this.beat = inst(130);
     this.bursts = inst(120, {}, new THREE.OctahedronGeometry(0.6)); this.touch = inst(80, {}, new THREE.OctahedronGeometry(0.42));
     this.orbs = inst(12, {}, new THREE.SphereGeometry(0.5, 20, 14)); this.liqs = inst(160); this.liqs.castShadow = false; this.gates = inst(8, { transparent: true, opacity: 0.3, depthWrite: false });
-    this.glass = this.zone('range', 0.17); this.risk = this.zone('sell', 0.24); this.gain = this.zone('buy', 0.24); this.cand = this.zone('mute', 0.08);
+    this.glass = this.zone('range', 0.17); this.risk = this.zone('sell', 0.24); this.gain = this.zone('buy', 0.24); this.cand = this.zone('mute', 0.08); this.edge = this.zone('range', 0.3); this.marks = inst(8, {}, new THREE.OctahedronGeometry(0.9));
     this.coils = inst(480, {}, new THREE.SphereGeometry(0.5, 7, 5));
     this.poc = this.line('range'); this.now = this.line('ink'); this.stop = this.line('sell'); this.target = this.line('buy'); this.entry = this.line('ink');
     this.grid = Array.from({ length: 8 }, () => { const l = this.line('mute'); l.material.transparent = true; l.material.opacity = 0.35; return l; });
@@ -162,7 +162,7 @@ export class Scene {
 
     this.act *= 0.95; this.drawCandles(vis); this.drawLanes(vis); this.drawBeat(); this.drawCoils(rg); this.drawGrid(vis);
     if (this.tick % 20 === 1) this.wallProfile(vis);
-    this.drawRange(rg); this.drawBook(now); this.drawTests(); this.drawPosition(pos); this.drawShadows(); this.drawLiq(L); this.drawMacro();
+    this.drawRange(rg); this.drawBook(now); this.drawTests(); this.drawRetest(now); this.drawPosition(pos); this.drawShadows(); this.drawLiq(L); this.drawMacro();
     this.flushTrades(now); this.drawParticles(now);
     this.bar(this.now, -0.2, BOOK_X - 0.6, this.y(m.price), 0, 0.1 + 0.12 * this.act);
     this.label('px', px(m.price), BOOK_X - 0.4, this.y(m.price), 0.4, 'price');
@@ -329,6 +329,22 @@ export class Scene {
     });
   }
 
+  // Pas przy krawędzi, do której wróciła cena: od miejsca dotknięcia do granicy, za którą to już powrót.
+  drawRetest(now) {
+    const v = this.bot.retest, C = { held: COL.buy, wait: COL.range, back: COL.sell }, K = { held: 'buy', wait: 'range', back: 'sell' }; let n = 0; this.edge.visible = false;
+    if (v?.atr) {
+      const a = this.x(v.t) - 9, out = this.y(v.edge + v.dir * CFG.retestNear * v.atr), deep = this.y(v.edge - v.dir * CFG.returnDeep * v.atr);
+      this.area(this.edge, a, 1.4, Math.min(out, deep), Math.max(out, deep), -4.6, 4.6); this.edge.material.color.set(C[v.verdict]); this.edge.children[0].material.color.set(C[v.verdict]);
+      this.edge.material.opacity = 0.42 + (v.live && !reduced ? 0.16 * Math.sin(now / 260) : 0);
+      this.label('rt0', `${{ held: 'Retest: rynek broni krawędzi', wait: 'Retest nierozstrzygnięty', back: 'Prawdziwy powrót do strefy' }[v.verdict]} ${num(v.hold)}/100`, a, deep - v.dir * 1.3, 4.8, K[v.verdict]);
+    }
+    for (const r of this.bot.retests ?? []) {
+      const x = this.x(r.t); if (r.verdict === 'wait' || x < -BARS || (v && r.t === v.t)) continue;
+      this.put(this.marks, n++, x, this.y(r.edge), 2.8, 1, 1.4, 1, C[r.verdict], reduced ? 0 : now / 900, 1.6); if (!v || v.t - r.t > 8 * BAR) this.label(`rm${n}`, r.verdict === 'held' ? 'Retest obroniony' : 'Powrót do strefy', x, this.y(r.edge) - r.dir * 2, 3, K[r.verdict]);
+    }
+    this.done(this.marks, n);
+  }
+
   drawPosition(p) {
     for (const x of [this.risk, this.gain, this.stop, this.target, this.entry]) x.visible = !!p; if (!p) return;
     const a = this.x(p.t), b = Math.max(a + 6, BOOK_X - 1), E = this.y(p.entry), S = this.y(p.sl), T = this.y(p.tp);
@@ -350,7 +366,7 @@ export class Scene {
     this.done(this.shades, n);
   }
 
-  // Bramy: publikacje makro na osi czasu (12 ostatnich godzin i najbliższa godzina).
+  // Bramy: publikacje makro na osi czasu (tyle, ile mieści wykres, i kilka godzin naprzód).
   drawMacro() {
     let n = 0;
     for (const e of this.macro.events) {

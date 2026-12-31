@@ -1,5 +1,5 @@
 // Dane rynkowe: Market trzyma stan, LiveFeed zasila go z Binance Futures, SimFeed z wymyślonego scenariusza.
-import { BAR, clamp } from './detector.js';
+import { BAR, MIN, TF, clamp } from './detector.js';
 import { liquidationMap, bingxMap, usable } from './liq.js';
 
 const REST = 'https://fapi.binance.com';
@@ -160,16 +160,16 @@ export class LiveFeed {
   }
   async history() {
     const m = this.m;
-    const [k5, k1, oh, oi, pi, st] = await Promise.all([
-      get(`/fapi/v1/klines?symbol=${SYM}&interval=5m&limit=500`), get(`/fapi/v1/klines?symbol=${SYM}&interval=1m&limit=1000`),
-      get(`/futures/data/openInterestHist?symbol=${SYM}&period=5m&limit=500`).catch(() => []),
+    const [kb, k1, oh, oi, pi, st] = await Promise.all([
+      get(`/fapi/v1/klines?symbol=${SYM}&interval=${TF}&limit=500`), get(`/fapi/v1/klines?symbol=${SYM}&interval=1m&limit=1500`),
+      get(`/futures/data/openInterestHist?symbol=${SYM}&period=${TF}&limit=500`).catch(() => []),
       get(`/fapi/v1/openInterest?symbol=${SYM}`).catch(() => null), get(`/fapi/v1/premiumIndex?symbol=${SYM}`), get('/fapi/v1/time')]);
     m.clock = st.serverTime; this.offset = st.serverTime - Date.now();
-    // Znacznik OI to moment pomiaru, czyli koniec świecy otwartej 5 minut wcześniej.
+    // Znacznik OI to moment pomiaru, czyli koniec świecy otwartej jeden interwał wcześniej.
     for (const x of oh) m.oiByBar.set(x.timestamp - BAR, +x.sumOpenInterest);
     if (oi) m.setOI(m.clock, +oi.openInterest);
     this.applyMark(pi.markPrice, pi.indexPrice, pi.lastFundingRate, pi.nextFundingTime);
-    const list = k5.map(k => parseK(k, st.serverTime));
+    const list = kb.map(k => parseK(k, st.serverTime));
     if (!m.candles.length) { m.candles = list; }
     else for (const k of list) if (k.t >= m.current.t) m.candle(k, true); // po przerwie w połączeniu
     m.minutes = k1.map(k => parseK(k, st.serverTime));
@@ -185,7 +185,7 @@ export class LiveFeed {
       const [k, o] = await Promise.all([get(`/fapi/v1/klines?symbol=${SYM}&interval=1h&limit=500`), get(`/futures/data/openInterestHist?symbol=${SYM}&period=1h&limit=500`)]);
       const oi = new Map(o.map(x => [x.timestamp - 3600000, +x.sumOpenInterest]));
       this.m.hourly = k.map(x => ({ t: x[0], h: +x[2], l: +x[3], c: +x[4], oi: oi.get(x[0]) ?? null }));
-    } catch { /* szacunek obejdzie się samymi świecami 5 min */ }
+    } catch { /* szacunek obejdzie się samymi świecami z wykresu */ }
   }
   async loadLiq() {
     try { const r = await fetch(`data/liq.json?t=${Math.floor(Date.now() / 60000)}`); if (r.ok) this.m.liqData = await r.json(); } catch { /* zostaje poprzednia mapa */ }
@@ -212,22 +212,22 @@ export class LiveFeed {
   async loadSpot(limit) {
     this.spotAt = Date.now();
     try {
-      const r = await fetch(`${SPOT}/api/v3/klines?symbol=${SYM}&interval=5m&limit=${limit}`, { cache: 'no-store' }); if (!r.ok) return;
+      const r = await fetch(`${SPOT}/api/v3/klines?symbol=${SYM}&interval=${TF}&limit=${limit}`, { cache: 'no-store' }); if (!r.ok) return;
       for (const k of await r.json()) this.m.setSpot(k[0], +k[5], +k[9], +k[4], Math.min(k[6], Date.now() + this.offset));
     } catch { /* spróbuje ponownie */ }
   }
   openSpot() {
-    this.socket(`${SPOT_WS}/stream?streams=${sym}@kline_5m`, 'spot', (_, d) => this.m.setSpot(d.k.t, +d.k.v, +d.k.V, +d.k.c, d.E));
+    this.socket(`${SPOT_WS}/stream?streams=${sym}@kline_${TF}`, 'spot', (_, d) => this.m.setSpot(d.k.t, +d.k.v, +d.k.V, +d.k.c, d.E));
   }
   openMarket() {
-    const s = ['aggTrade', 'kline_5m', 'kline_1m', 'markPrice@1s', 'forceOrder'].map(x => `${sym}@${x}`).join('/');
+    const s = ['aggTrade', `kline_${TF}`, 'kline_1m', 'markPrice@1s', 'forceOrder'].map(x => `${sym}@${x}`).join('/');
     this.socket(`${WS}/market/stream?streams=${s}`, 'market', (stream, d) => {
       const m = this.m;
       if (d.E) m.clock = Math.max(m.clock, d.E);
       if (stream.endsWith('aggTrade')) { if (d.a > (this.lastId || 0)) { this.lastId = d.a; m.trade(d.T, +d.p, +d.q, !d.m); } }
       else if (stream.includes('kline')) {
         const k = d.k, c = { t: k.t, o: +k.o, h: +k.h, l: +k.l, c: +k.c, v: +k.v, tb: +k.V, closed: k.x };
-        if (k.i === '5m') m.candle(c); else m.minute(c);
+        if (k.i === TF) m.candle(c); else m.minute(c);
       } else if (stream.includes('markPrice')) this.applyMark(d.p, d.i, d.r, d.T);
       else if (stream.endsWith('forceOrder')) m.liq(d.o.T, +d.o.ap, +d.o.z || +d.o.q, d.o.S === 'SELL');
     });
@@ -271,11 +271,11 @@ export class LiveFeed {
     if (this.status.market !== 'na żywo' && !this.busyM) {
       this.busyM = true;
       try {
-        const [tr, k5, k1, pi] = await Promise.all([get(`/fapi/v1/aggTrades?symbol=${SYM}&limit=1000${this.lastId ? `&fromId=${this.lastId + 1}` : ''}`),
-          get(`/fapi/v1/klines?symbol=${SYM}&interval=5m&limit=3`), get(`/fapi/v1/klines?symbol=${SYM}&interval=1m&limit=3`), get(`/fapi/v1/premiumIndex?symbol=${SYM}`)]);
+        const [tr, kb, k1, pi] = await Promise.all([get(`/fapi/v1/aggTrades?symbol=${SYM}&limit=1000${this.lastId ? `&fromId=${this.lastId + 1}` : ''}`),
+          get(`/fapi/v1/klines?symbol=${SYM}&interval=${TF}&limit=3`), get(`/fapi/v1/klines?symbol=${SYM}&interval=1m&limit=3`), get(`/fapi/v1/premiumIndex?symbol=${SYM}`)]);
         for (const d of tr) if (d.a > (this.lastId || 0)) { this.lastId = d.a; m.trade(d.T, +d.p, +d.q, !d.m); }
         const now = Date.now() + this.offset;
-        for (const k of k5) if (k[0] >= m.current.t) m.candle(parseK(k, now));
+        for (const k of kb) if (k[0] >= m.current.t) m.candle(parseK(k, now));
         for (const k of k1) m.minute(parseK(k, now));
         this.applyMark(pi.markPrice, pi.indexPrice, pi.lastFundingRate, pi.nextFundingTime);
         if (this.status.market !== 'na żywo') this.status.market = 'na żywo, co 2 s';
@@ -306,8 +306,8 @@ export class LiveFeed {
   }
 }
 
-/* Symulacja: 1 świeca 5 min trwa kilka sekund. Scenariusz: konsolidacja, fałszywe wybicie górą,
-   powrót, prawdziwe wybicie i ruch do celu. Dane są wymyślone i ekran mówi to wprost. */
+/* Symulacja: 1 świeca trwa kilka sekund. Scenariusz: konsolidacja, fałszywe wybicie górą,
+   powrót, prawdziwe wybicie, obroniony retest i ruch do celu. Dane są wymyślone i ekran mówi to wprost. */
 export class SimFeed {
   constructor(m, { barMs = 7000, seed = 11, dir = 1 } = {}) { this.m = m; this.barMs = barMs; this.dir = dir; this.s = seed; this.status = { market: 'symulacja', book: 'symulacja', oi: 'symulacja', spot: 'symulacja' }; }
   spot(k, at) { const v = k.v * 0.3; this.m.setSpot(k.t, v, v * (0.5 + (k.v ? k.tb / k.v - 0.5 : 0) * 0.8), k.c - 6, at); }
@@ -327,7 +327,7 @@ export class SimFeed {
       const tb = v * clamp(0.5 + (p - o) / 900 + this.g() * 0.03 - (inRange ? 0.012 * this.dir : 0), 0.2, 0.8);
       const k = { t, o, h, l, c: p, v, tb, closed: true };
       m.candles.push(k); this.spot(k, t + BAR); oi += this.g() * 60 + (inRange ? 22 : 0); m.oiByBar.set(t, oi);
-      for (let j = 0; j < 5; j++) m.minutes.push({ t: t + j * 60000, o, h, l, c: p, v: v / 5, tb: tb / 5, closed: true });
+      for (let j = 0; j < MIN; j++) m.minutes.push({ t: t + j * 60000, o, h, l, c: p, v: v / MIN, tb: tb / MIN, closed: true });
     }
     this.p = p; this.oiv = oi; this.t = t0 + 300 * BAR; m.clock = this.t; m.price = p; m.lastTradeT = this.t;
     m.setOI(this.t, oi); m.mark = p; m.index = p + 9; m.funding = 0.00006; m.nextFunding = this.t + 3 * 3600000; m.bookReady = true; m.bigUsd = 450000;
@@ -340,7 +340,8 @@ export class SimFeed {
     if (i < 8) return { to: M + H * 0.6 * Math.sin(i * 1.3), vol: 0.9, buy: 0.5, oi: 25 };
     if (i === 8) return { to: M + D * H * 0.8, vol: 1, buy: 0.5 + D * 0.04, oi: 60 };
     if (i === 9) return { to: M + D * (H + 95), vol: 3.4, buy: 0.5 + D * 0.17, oi: 620, liq: true };
-    if (i < 17) return { to: this.p + D * r(50, 100), vol: 2, buy: 0.5 + D * 0.08, oi: 160 };
+    if (i === 11) return { to: M + D * (H + 85), via: M + D * (H - 10), vol: 0.8, buy: 0.5 + D * 0.03, oi: 30 }; // retest krawędzi
+    if (i < 19) return { to: this.p + D * r(50, 100), vol: 2, buy: 0.5 + D * 0.08, oi: 160 };
     return { to: this.p + this.g() * 40, vol: 1, buy: 0.5, oi: 0 };
   }
   book() {
@@ -364,7 +365,7 @@ export class SimFeed {
     for (let i = 0; i < 3; i++) {
       const buy = this.rnd() < pl.buy, q = 210 * pl.vol * (next - this.t) / BAR / 3 * (0.4 + this.rnd() * 1.2);
       k.v += q; if (buy) k.tb += q;
-      m.trade(next, this.p, q * (this.rnd() < 0.05 ? 6 : 1), buy);
+      m.trade(this.t + (next - this.t) * (i + 1) / 3, this.p, q * (this.rnd() < 0.05 ? 6 : 1), buy);
     }
     k.c = this.p; k.h = Math.max(k.h, this.p); k.l = Math.min(k.l, this.p);
     this.oiv += pl.oi * (next - this.t) / BAR; m.setOI(next, this.oiv); m.mark = this.p; m.index = this.p + 9;

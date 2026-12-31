@@ -1,29 +1,40 @@
 // Czysta logika: wskaźniki, wykrywanie konsolidacji, testy wybicia, plan pozycji.
 // Bez sieci i bez DOM, żeby dało się to sprawdzić w tests.html.
 
-export const BAR = 300000; // 5 minut w ms
+// Interwał świec w minutach. Progi `oiRange` i `deltaFull` w CFG zależą od niego, reszta liczy się sama.
+export const MIN = 15, BAR = MIN * 60000, TF = MIN < 60 ? `${MIN}m` : `${MIN / 60}h`, H1 = Math.max(1, Math.round(60 / MIN));
 
 export const CFG = {
-  minBars: 12,          // 1 godzina
-  maxBars: 72,          // 6 godzin
+  minBars: 12,          // 3 godziny
+  maxBars: 72,          // 18 godzin
   rangeScore: 0.75,     // od tylu punktów uznajemy konsolidację
   keepScore: 0.55,      // poniżej tylu przestajemy ją uznawać (histereza)
   breakBuffer: 0.15,    // wyjście poza krawędź liczone w ATR
   passScore: 62,        // próg testu wybicia
   maxWaitBars: 3,       // tyle świec czekamy na potwierdzenie
-  timeStopBars: 18,     // 90 minut
+  timeStopBars: 18,     // 4,5 godziny
   cooldownBars: 3,
+  retestNear: 0.15,     // tak blisko krawędzi (w ATR) zaczyna się retest
+  returnDeep: 0.35,     // zamknięcie tak głęboko w zakresie to już powrót, bez dyskusji
+  holdScore: 50,        // tyle punktów obrony krawędzi trzeba mieć
+  retestBars: 2,        // tyle świec dłużej czeka bot, gdy trwa retest
   minNetRR: 1.0,        // zysk do ryzyka po prowizji
   targetR: 2.2,
   fee: 0.0005,          // taker 0,05% na stronę
   riskPct: 0.5,         // % konta na pozycję
   maxLeverage: 5,
+  // Zmierzone na rynku: w 15 min open interest zmienia się ok. 2 razy mocniej niż w 5 min, a przewaga w delcie jest o ok. 1/4 mniejsza.
+  oiRange: [-0.1, 0.3], // zmiana OI w %: od 0 do pełnych punktów
+  deltaFull: 0.15,      // przewaga w delcie (kontrakty i spot) na pełne punkty
   minFlow: 1 / 3,       // tyle punktów za order flow trzeba mieć, żeby wejść
   maxSpread: 0.0001,    // 0,01% ceny, zwykle jest ok. 50 razy węziej
   minDepth: 0.35,       // głębokość arkusza względem mediany z ostatniej godziny
   macroBefore: 15 * 60000,
   macroAfter: 15 * 60000,
 };
+
+// Najdłuższy czas pozycji i śledzenia ducha. Wpisy bez `tf` pochodzą z czasów świec 5 min.
+export const tfOf = x => x.tf ?? 5, maxHold = x => CFG.timeStopBars * tfOf(x) * 60000;
 
 export const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
 // liniowo: from → 0, to → 1 (działa też malejąco)
@@ -206,11 +217,36 @@ export function dossier(range, c, minutes, oiByBar, fakes) {
   if (pocPos > 0.65) signs.push({ dir: 1, text: 'najwięcej obrotu przy górnej krawędzi' });
   if (pocPos < 0.35) signs.push({ dir: -1, text: 'najwięcej obrotu przy dolnej krawędzi' });
 
-  return { minutes: range.n * 5, vol, delta: d, deltaPct: dPct, cvdLo: lo, cvdHi: hi, poc: prof.poc, val: prof.val, vah: prof.vah,
+  return { minutes: range.n * MIN, vol, delta: d, deltaPct: dPct, cvdLo: lo, cvdHi: hi, poc: prof.poc, val: prof.val, vah: prof.vah,
     oiChange: oi0 && oi1 ? (oi1 / oi0 - 1) * 100 : null,
     volTrend: half ? mean(w.slice(half).map(x => x.v)) / mean(w.slice(0, half).map(x => x.v)) : 1,
     volVsPrior: prior.length ? mean(w.map(x => x.v)) / mean(prior.map(x => x.v)) : null,
     fakesUp: up, fakesDown: down, signs, lean: signs.reduce((s, x) => s + x.dir, 0) };
+}
+
+export const RETEST = { held: 'Retest obroniony', wait: 'Retest trwa', back: 'Prawdziwy powrót do strefy' };
+
+/* Retest czy prawdziwy powrót: cena po wybiciu znowu jest przy krawędzi.
+   x: { dir, edge, atr, candle, elapsed, avgVol, oiPct, waited }, waited = poprzednia świeca zamknęła się lekko w zakresie.
+   Null, gdy świeca nie doszła do krawędzi. Punkty rosną, gdy rynek broni krawędzi. */
+export function retestCheck(x) {
+  const k = x.candle, d = x.dir, rng = k.h - k.l || 1e-9, depth = d * (x.edge - k.c) / x.atr, pierce = (d > 0 ? x.edge - k.l : k.h - x.edge) / x.atr;
+  if (pierce < -CFG.retestNear) return null;
+  const dp = k.v ? d * delta(k) / k.v : 0, rvol = x.avgVol ? k.v / (x.avgVol * Math.max(x.elapsed, 0.15)) : null, pos = d > 0 ? (k.c - k.l) / rng : (k.h - k.c) / rng, away = d * (k.c - k.o) < 0;
+  const f = (v, n = 0) => Math.abs(v).toFixed(n).replace('.', ','), pc = (v, n = 0) => `${v >= 0 ? '+' : '−'}${f(v, n)}%`, us = d > 0 ? 'kupujący' : 'sprzedający', them = d > 0 ? 'sprzedający' : 'kupujący';
+  const T = (id, name, w, s, value, why, bad) => ({ id, name, w, s, value, why, bad });
+  const signs = [
+    T('depth', 'Gdzie zamyka się świeca', 40, lin(depth, CFG.returnDeep, -0.15), `${f(depth, 2)} ATR ${depth > 0 ? 'w zakresie' : 'poza zakresem'}`,
+      'Najważniejszy znak. Knot w zakresie jest w porządku, zamknięcie w zakresie już nie.', 'zamknięcie w zakresie'),
+    T('flow', 'Kto naciska', 20, lin(dp, -CFG.deltaFull, 0.05), pc(dp * 100), `Delta świecy w stronę wybicia. Przy retescie nacisk słabnie i wracają ${us}. Przy prawdziwym powrocie agresywni są ${them}.`, `agresywni ${them}`),
+    T('oi', 'Open interest', 15, x.oiPct == null ? null : lin(x.oiPct, -0.2, 0), x.oiPct == null ? 'brak danych' : pc(x.oiPct, 2), 'Spadek w trakcie cofnięcia oznacza, że ci, którzy weszli na wybiciu, uciekają.', 'open interest spada, pozycje z wybicia uciekają'),
+    T('vol', 'Wolumen cofnięcia', 15, rvol == null ? null : away ? lin(rvol, 1.6, 0.9) : 1, rvol == null ? 'brak danych' : `${f(rvol, 1)}× średniej`, 'Zdrowe cofnięcie jest ciche. Duży obrót szkodzi tylko wtedy, gdy świeca idzie w stronę zakresu.', 'powrót na dużym wolumenie'),
+    T('wick', 'Odrzucenie', 10, lin(pos, 0.25, 0.6), `${f(pos * 100)}% zasięgu`, 'Zamknięcie daleko od najgłębszego punktu znaczy, że krawędź odrzuciła cenę.', 'brak odbicia od krawędzi'),
+  ];
+  const have = signs.filter(s => s.s != null), hold = 100 * have.reduce((a, s) => a + s.w * s.s, 0) / have.reduce((a, s) => a + s.w, 0), inside = depth > 0;
+  const deep = depth > CFG.returnDeep, verdict = deep || (inside && (x.waited || hold < CFG.holdScore)) ? 'back' : !inside && hold >= CFG.holdScore ? 'held' : 'wait';
+  const worst = [...have].filter(s => s.id !== 'depth').sort((a, b) => b.w * (1 - b.s) - a.w * (1 - a.s))[0];
+  return { verdict, hold, inside, signs, because: deep ? 'świeca zamknęła się głęboko w zakresie' : inside && x.waited ? 'druga świeca z rzędu zamknięta w zakresie' : worst.bad };
 }
 
 /* ctx: { dir, edge, atr, candle, elapsed (0..1), avgVol, cvdNow, cvdLo, cvdHi, oiPct, imbalance, ofi, liqShare, spot, price }
@@ -219,7 +255,7 @@ export function breakoutTests(x) {
   const k = x.candle, rng = k.h - k.l || 1e-9, d = x.dir;
   const pos = d > 0 ? (k.c - k.l) / rng : (k.h - k.c) / rng;
   const over = d * (k.c - x.edge) / x.atr;
-  const rvol = k.v / (x.avgVol * Math.max(x.elapsed, 0.15));
+  const held = x.retest?.verdict === 'held', now = k.v / (x.avgVol * Math.max(x.elapsed, 0.15)), rvol = held ? Math.max(now, x.volBest ?? 0) : now; // cichy retest jest zdrowy, więc liczy się świeca wybicia
   const dp = k.v ? d * delta(k) / k.v : 0;
   const span = x.cvdHi - x.cvdLo || 1e-9;
   const cv = d > 0 ? (x.cvdNow - x.cvdLo) / span : (x.cvdHi - x.cvdNow) / span;
@@ -228,17 +264,17 @@ export function breakoutTests(x) {
   const side = d > 0 ? 'kupujących' : 'sprzedających';
   const T = (id, name, w, s, value, why) => ({ id, name, w, s, value, why });
   const tests = [
-    T('oi', 'Open interest rośnie', 16, x.oiPct == null ? null : lin(x.oiPct, -0.05, 0.15), x.oiPct == null ? 'brak danych' : pc(x.oiPct, 2),
+    T('oi', 'Open interest rośnie', 16, x.oiPct == null ? null : lin(x.oiPct, ...CFG.oiRange), x.oiPct == null ? 'brak danych' : pc(x.oiPct, 2),
       'Nowe kontrakty oznaczają nowe pieniądze w ruchu. Gdy OI spada, to tylko zamykanie pozycji i takie wybicie często się cofa.'),
     T('close', 'Zamknięcie poza zakresem', 15, lin(over, 0.1, 0.4), `${over >= 0 ? '' : '−'}${Math.abs(over).toFixed(2).replace('.', ',')} ATR`,
-      'Knot to za mało. Świeca 5 min musi się zamknąć wyraźnie za krawędzią.'),
+      `Knot to za mało. Świeca ${MIN} min musi się zamknąć wyraźnie za krawędzią.`),
     T('vol', 'Wolumen', 14, lin(rvol, 1, 2), `${rvol.toFixed(1).replace('.', ',')}× średniej`,
       'Obrót świecy wybicia na tle średniej z konsolidacji. Bez wolumenu nikt duży w tym nie uczestniczy.'),
-    T('delta', 'Delta świecy', 14, lin(dp, 0, 0.2), pc(dp * 100),
+    T('delta', 'Delta świecy', 14, lin(dp, 0, CFG.deltaFull), pc(dp * 100),
       `Przewaga agresywnych ${side} w tej świecy (zlecenia market po obu stronach).`),
     T('cvd', 'CVD potwierdza', 10, lin(cv, 0.6, 1), cv >= 1 ? 'nowe ekstremum' : `${(clamp(cv) * 100).toFixed(0)}% zakresu`,
       'Skumulowana delta powinna wyjść poza swój zakres razem z ceną. Gdy nie wychodzi, mamy dywergencję.'),
-    T('spot', 'Rynek spot', 10, sp == null ? null : lin(sp, 0, 0.2), sp == null ? 'brak danych' : pc(sp * 100),
+    T('spot', 'Rynek spot', 10, sp == null ? null : lin(sp, 0, CFG.deltaFull), sp == null ? 'brak danych' : pc(sp * 100),
       `Przewaga agresywnych ${side} w tej samej świecy na rynku spot. Gdy spot nie potwierdza, ruch opiera się na dźwigni.`),
     T('body', 'Jakość świecy', 8, lin(pos, 0.5, 0.85), `${(pos * 100).toFixed(0)}% zasięgu`,
       'Zamknięcie blisko ekstremum. Długi knot w stronę wybicia to odrzucenie.'),
@@ -251,6 +287,8 @@ export function breakoutTests(x) {
     T('liq', 'To nie same likwidacje', 4, x.liqShare == null ? null : lin(x.liqShare, 0.15, 0.03), x.liqShare == null ? 'brak danych' : `${(x.liqShare * 100).toFixed(1).replace('.', ',')}% obrotu`,
       'Ruch napędzany likwidacjami gaśnie, gdy skończą się pozycje do zlikwidowania.'),
   ];
+  if (x.retest) tests.push(T('retest', 'Retest krawędzi', 12, held ? lin(x.retest.hold, 40, 75) : 0, `${{ held: 'obroniony', wait: 'trwa', back: 'powrót do strefy' }[x.retest.verdict]}, ${x.retest.hold.toFixed(0)}/100`,
+    'Pojawia się tylko, gdy cena po wybiciu wróciła do krawędzi. Obroniona krawędź wzmacnia wybicie.'));
   const have = tests.filter(t => t.s != null), W = have.reduce((s, t) => s + t.w, 0);
   // Warunki, których wysoka ocena reszty nie może nadrobić.
   const against = [], fl = have.filter(t => ['delta', 'cvd', 'ofi'].includes(t.id)), fw = fl.reduce((s, t) => s + t.w, 0), flow = fw ? fl.reduce((s, t) => s + t.w * t.s, 0) / fw : 0;
@@ -258,7 +296,7 @@ export function breakoutTests(x) {
   else if (flow < CFG.minFlow) against.push({ id: 'flow', text: `order flow jest za słaby: ${Math.round(flow * 100)}% punktów na wymagane ${Math.round(CFG.minFlow * 100)}%` });
   if (x.oiPct == null) against.push({ id: 'oi', text: 'nie wiadomo, czy open interest rośnie' });
   else if (x.oiPct <= 0) against.push({ id: 'oi', text: `open interest nie rośnie (${pc(x.oiPct, 2)})` });
-  return { tests, against, flow, coverage: W / tests.reduce((s, t) => s + t.w, 0) * 100, score: W ? have.reduce((s, t) => s + t.w * t.s, 0) / W * 100 : 0, over };
+  return { tests, against, flow, rvol: now, coverage: W / tests.reduce((s, t) => s + t.w, 0) * 100, score: W ? have.reduce((s, t) => s + t.w * t.s, 0) / W * 100 : 0, over };
 }
 
 export function tradePlan(dir, entry, range, atr, equity, cfg = CFG) {

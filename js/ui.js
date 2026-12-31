@@ -1,5 +1,5 @@
 // Opisy i panele. Wszystko, co widać w 3D, ma tu swoje zdanie po polsku.
-import { BAR, CFG, delta } from './detector.js';
+import { BAR, CFG, MIN, RETEST, H1, maxHold, delta } from './detector.js';
 import { STATES } from './bot.js';
 import { netR } from './shadow.js';
 import { num, px, usd, pct, btc, big, hm, hms, dur, plural, esc } from './format.js';
@@ -39,16 +39,24 @@ export class UI {
   }
   // Czy ruch z ostatniej godziny ma poparcie na spocie, czy tylko na dźwigni.
   spotNote() {
-    const { m } = this, c = m.candles.slice(-12); if (c.length < 12 || !c.every(k => m.spot.has(k.t))) return '';
+    const { m } = this, c = m.candles.slice(-H1); if (c.length < H1 || !c.every(k => m.spot.has(k.t))) return '';
     const f = c.reduce((s, k) => s + delta(k), 0) / c.reduce((s, k) => s + k.v, 0), q = c.map(k => m.spot.get(k.t)), v = q.reduce((s, k) => s + k.v, 0), p = v ? q.reduce((s, k) => s + 2 * k.tb - k.v, 0) / v : 0;
     if (Math.abs(f) < 0.03 && Math.abs(p) < 0.03) return ' Od godziny ani kontrakty, ani spot nie mają wyraźnej przewagi.';
     if (f * p < 0 && Math.min(Math.abs(f), Math.abs(p)) >= 0.02) return f > 0 ? ' Od godziny kontrakty kupują, a spot sprzedaje, więc wzrosty opierają się na dźwigni.' : ' Od godziny kontrakty sprzedają, a spot kupuje, więc spadki opierają się na dźwigni.';
     return p >= 0.03 ? ' Od godziny na spocie przeważa kupno.' : p <= -0.03 ? ' Od godziny na spocie przeważa sprzedaż.' : ' Od godziny spot jest neutralny.';
   }
 
+  // Zdanie o retescie, gdy cena jest znowu przy krawędzi, z której wyszła.
+  retestNote() {
+    const v = this.bot.retest; if (!v) return ''; const n = `${num(v.hold)}/100`;
+    return v.live ? { held: ` Cena testuje krawędź ${px(v.edge)} i na razie wygląda to na zwykły retest (obrona ${n}).`, wait: ` Cena testuje krawędź ${px(v.edge)}, jeszcze nie wiadomo, czy ją obroni (${n}).`, back: ` Uwaga: to wygląda na prawdziwy powrót do strefy, a nie retest (obrona ${n}). Decyzja na zamknięciu świecy.` }[v.verdict]
+      : { held: ` Ostatnia świeca obroniła krawędź ${px(v.edge)} (${n}).`, wait: ` Retest krawędzi ${px(v.edge)} jest nierozstrzygnięty (${n}).`, back: '' }[v.verdict];
+  }
+
   story() {
     const { m, bot } = this, b = bot, p = m.price, r = b.range, now = m.now();
     if (b.offline) return b.seen ? ['Bot na serwerze nie odpowiada', `Ostatni kontakt ${dur(Date.now() - b.seen)} temu. Rynek poniżej jest na żywo, ale stan bota pochodzi sprzed przerwy. Próbuję ponownie.`] : ['Łączę się z botem na serwerze', 'Rynek poniżej jest już na żywo.'];
+    if (b.remote && b.tf !== MIN && b.state !== 'POS') return ['Bot na serwerze czeka na aktualizację', `Wykres pokazuje już świece ${MIN} min, ale bot na serwerze pracuje jeszcze na ${b.tf} min. Przejdzie na ${MIN} min po uruchomieniu na nim polecenia aktualizacji.`];
     if (b.state === 'RANGE') {
       const pos = (p - r.bottom) / r.width, i = b.info, where = pos > 0.75 ? 'przy górnej krawędzi' : pos < 0.25 ? 'przy dolnej krawędzi' : 'w środku zakresu';
       const parts = [`Cena jest ${where}. Zakres ma ${num(r.width)} $ (${num(r.width / r.atr, 1)} ATR), ${plural(r.touchTop.length, 'dotknięcie', 'dotknięcia', 'dotknięć')} góry i ${plural(r.touchBottom.length, 'dotknięcie', 'dotknięcia', 'dotknięć')} dołu.`];
@@ -61,16 +69,16 @@ export class UI {
       const k = b.brk, t = [...k.result.tests].filter(x => x.s != null).sort((x, y) => y.w * (1 - y.s) - x.w * (1 - x.s)), good = t.filter(x => x.s >= 0.6).length, left = m.current.t + BAR - now;
       const back = k.dir * (p - k.edge) <= 0;
       return [`Wybicie ${k.dir > 0 ? 'górą' : 'dołem'}. Prawdziwe czy pułapka?`,
-        `${back ? 'Cena wróciła do zakresu, to wygląda na pułapkę. ' : ''}Zalicza ${good} z ${t.length} testów, ocena ${k.result.score.toFixed(0)} na wymagane ${b.cfg.passScore}. Najsłabszy punkt: „${t[0].name}” (${t[0].value}). ${k.vetos.length ? `Blokada: ${k.vetos[0]}. ` : ''}Decyzja na zamknięciu świecy za ${num(Math.max(0, left / 1000))} s.`];
+        `${back && !b.retest ? 'Cena wróciła do zakresu, to wygląda na pułapkę. ' : ''}Zalicza ${good} z ${t.length} testów, ocena ${k.result.score.toFixed(0)} na wymagane ${b.cfg.passScore}. Najsłabszy punkt: „${t[0].name}” (${t[0].value}). ${k.vetos.length ? `Blokada: ${k.vetos[0]}. ` : ''}Decyzja na zamknięciu świecy za ${left > 90000 ? dur(left) : `${num(Math.max(0, left / 1000))} s`}.${this.retestNote()}`];
     }
     if (b.state === 'POS') {
       const q = b.pos, r2 = b.pnl(), prog = q.dir * (p - q.entry) / q.target;
       return [`${q.dir > 0 ? 'Long' : 'Short'} na papierze: ${usd(r2.usd)}`,
-        `Wejście ${px(q.entry)}, teraz ${px(p)}, ${prog >= 0 ? `${num(prog * 100)}% drogi do celu` : 'cena idzie przeciwko pozycji'}. ${q.be ? 'Stop jest już na zero, więc ta pozycja nie powinna stracić.' : `Stop ${px(q.sl)}.`} Wyjdę też, gdy świeca zamknie się z powrotem w zakresie albo minie ${dur(q.t + CFG.timeStopBars * BAR - now)}.`];
+        `Wejście ${px(q.entry)}, teraz ${px(p)}, ${prog >= 0 ? `${num(prog * 100)}% drogi do celu` : 'cena idzie przeciwko pozycji'}. ${q.be ? 'Stop jest już na zero, więc ta pozycja nie powinna stracić.' : `Stop ${px(q.sl)}.`} Wyjdę też, gdy powrót do zakresu okaże się prawdziwy albo minie ${dur(q.t + maxHold(q) - now)}.${this.retestNote()}`];
     }
-    if (b.state === 'COOL') { const t = b.trades[b.trades.length - 1]; return ['Przerwa po transakcji', `Ostatnia zakończyła się wynikiem ${usd(t.usd)} (${t.reason}). Odczekuję 15 minut, żeby nie wchodzić od razu w ten sam ruch.`]; }
+    if (b.state === 'COOL') { const t = b.trades[b.trades.length - 1]; return ['Przerwa po transakcji', `Ostatnia zakończyła się wynikiem ${usd(t.usd)} (${t.reason}). Odczekuję ${dur(CFG.cooldownBars * BAR)}, żeby nie wchodzić od razu w ten sam ruch.`]; }
     const n = b.nearest;
-    if (!n) return ['Szukam konsolidacji', 'Od ostatniego wybicia minęło za mało świec. Potrzebuję co najmniej godziny ruchu w jednym zakresie.'];
+    if (!n) return ['Szukam konsolidacji', `Od ostatniego wybicia minęło za mało świec. Potrzebuję co najmniej ${dur(CFG.minBars * BAR)} ruchu w jednym zakresie.`];
     const weak = [...n.criteria].sort((x, y) => y.w * (1 - y.s) - x.w * (1 - x.s))[0];
     const why = n.score >= CFG.rangeScore ? (Math.min(n.touchTop.length, n.touchBottom.length) < 2 ? 'krawędzie nie zostały jeszcze dotknięte po dwa razy' : 'cena jest już poza zakresem') : `ocena to ${num(n.score * 100)} na wymagane ${CFG.rangeScore * 100}, najsłabsze kryterium: „${weak.name}” (${weak.value})`;
     return ['Szukam konsolidacji', `Najbliższy kandydat to ostatnie ${dur(n.n * BAR)} między ${px(n.bottom)} a ${px(n.top)}, ale ${why}.`];
@@ -78,7 +86,7 @@ export class UI {
 
   render() {
     const { m, bot, macro } = this, c = m.closed, now = m.now(), st = bot.state; if (!m.price || !c.length) return;
-    const day = c[Math.max(0, c.length - 288)], dayPct = (m.price / day.c - 1) * 100;
+    const day = c[Math.max(0, c.length - 24 * H1)], dayPct = (m.price / day.c - 1) * 100;
     text('price', px(m.price)); text('chg', `${pct(dayPct, 2)} w 24 h`);
     text('equity', bot.remote && !bot.seen ? '' : `${num(bot.equity, 2)} USDT`); text('equityNote', bot.remote ? 'wirtualne konto, bot na serwerze' : 'wirtualne konto');
     const bad = bot.health(); $('conn').className = `conn ${bad.length ? 'bad' : 'ok'}`; text('conn', bad.length ? `brak: ${bad.join(', ')}` : this.feed.status.market);
@@ -87,13 +95,18 @@ export class UI {
     html('steps', ['Szukam', 'Konsolidacja', 'Test wybicia', 'Long lub short'].map((s, i) => `<li${i === step ? ' aria-current="step"' : ''}><span>${s}</span></li>`).join(''));
     const [h, s] = this.story(); text('headline', h); text('story', s + (bot.offline || st === 'BREAK' || st === 'POS' ? '' : this.shadow())); document.title = `${px(m.price)} · ${STATES[st]}`;
 
-    this.breakout(); this.position(); this.range(); this.flow(); this.oi(c); this.liq(now); this.macroPanel(now); this.dock();
+    this.breakout(); this.retest(); this.position(); this.range(); this.flow(); this.oi(c); this.liq(now); this.macroPanel(now); this.dock();
   }
 
   breakout() {
     const b = this.bot.brk, on = this.bot.state === 'BREAK' && b?.result; $('secBreak').hidden = !on; if (!on) return;
     text('brkScore', `${b.result.score.toFixed(0)} / ${this.bot.cfg.passScore}`); rows('tests', b.result.tests);
     const pl = b.plan; text('brkNote', b.vetos.length ? `Blokada wejścia: ${b.vetos.join('; ')}.` : `Jeśli przejdzie: ${pl.dir > 0 ? 'long' : 'short'} ze stopem ${px(pl.sl)} i celem ${px(pl.tp)}, po prowizji ${num(pl.netRR, 2)} zysku na 1 ryzyka.`);
+  }
+  retest() {
+    const v = this.bot.retest; $('secRetest').hidden = !v; if (!v) return;
+    text('rtScore', `${num(v.hold)} / 100`); rows('rtSigns', v.signs);
+    text('rtNote', `${v.live && v.verdict !== 'wait' ? 'Na razie: ' : ''}${v.live && v.verdict !== 'wait' ? RETEST[v.verdict].toLowerCase() : RETEST[v.verdict]}. ${v.verdict === 'back' ? `Główny powód: ${v.because}.` : `Krawędź to ${px(v.edge)}. Im więcej punktów, tym mocniej rynek jej broni.`}`);
   }
   position() {
     const p = this.bot.pos; $('secPos').hidden = !p; if (!p) return;
@@ -126,9 +139,9 @@ export class UI {
   oi(c) {
     const { m } = this; if (!m.oi) { text('oiNote', 'Czekam na dane.'); return; }
     const at = n => { const k = c[c.length - n]; return k ? { oi: m.oiByBar.get(k.t), p: k.c } : {}; }, ch = n => { const x = at(n); return x.oi ? { oi: (m.oi / x.oi - 1) * 100, p: (m.price / x.p - 1) * 100 } : null; };
-    const h = ch(12), q = ch(3), d = ch(288); text('oiNote', h ? `Ostatnia godzina: ${oiReading(h.p, h.oi)[0].toLowerCase()}${oiReading(h.p, h.oi).slice(1)}` : 'Brak historii open interest, zbieram od teraz.');
+    const h = ch(H1), q = ch(1), d = ch(24 * H1); text('oiNote', h ? `Ostatnia godzina: ${oiReading(h.p, h.oi)[0].toLowerCase()}${oiReading(h.p, h.oi).slice(1)}` : 'Brak historii open interest, zbieram od teraz.');
     const f = m.funding * 100;
-    facts('oiFacts', [['Otwarte pozycje', `${num(m.oi)} BTC (${big(m.oi * m.price)})`], ['Zmiana 15 min', q ? pct(q.oi, 2) : 'brak'], ['Zmiana 1 h', h ? pct(h.oi, 2) : 'brak'], d && ['Zmiana 24 h', pct(d.oi, 2)],
+    facts('oiFacts', [['Otwarte pozycje', `${num(m.oi)} BTC (${big(m.oi * m.price)})`], ['Zmiana w tej świecy', q ? pct(q.oi, 2) : 'brak'], ['Zmiana 1 h', h ? pct(h.oi, 2) : 'brak'], d && ['Zmiana 24 h', pct(d.oi, 2)],
       ['Funding', `${pct(f, 4)} (${f >= 0 ? 'longi płacą shortom' : 'shorty płacą longom'})`], ['Rozliczenie fundingu za', dur(m.nextFunding - m.now())], m.index && ['Kontrakt względem indeksu', pct((m.mark / m.index - 1) * 100, 3)]]);
   }
   liq(now) {
@@ -161,19 +174,23 @@ export const INFO = remote => `
 <h2>Jak działa bot</h2>
 <p>Działa ${remote ? 'na serwerze przez całą dobę' : 'w tej karcie przeglądarki'}, na danych na żywo z Binance Futures (kontrakt BTCUSDT). Handluje tylko wirtualnymi pieniędzmi i nie ma połączenia z żadnym kontem.</p>
 <h3>1. Wykrywa konsolidację</h3>
-<p>Po każdej zamkniętej świecy sprawdza okna od 1 do 6 godzin i ocenia je siedmioma kryteriami: Choppiness Index, dotknięcia krawędzi, efektywność ruchu, nachylenie, ADX, kurczenie się zmienności i ścisk Bollingera. Potrzebuje 75 punktów na 100 i co najmniej dwóch dotknięć z każdej strony. Kliknij kryterium w panelu, żeby zobaczyć, co mierzy.</p>
+<p>Po każdej zamkniętej świecy sprawdza okna od ${CFG.minBars * MIN / 60} do ${CFG.maxBars * MIN / 60} godzin i ocenia je siedmioma kryteriami: Choppiness Index, dotknięcia krawędzi, efektywność ruchu, nachylenie, ADX, kurczenie się zmienności i ścisk Bollingera. Potrzebuje 75 punktów na 100 i co najmniej dwóch dotknięć z każdej strony. Kliknij kryterium w panelu, żeby zobaczyć, co mierzy.</p>
 <p>W trakcie konsolidacji zbiera też to, czego nie widać na świecach: przy jakiej cenie przeszło najwięcej obrotu, kto agresywnie kupuje lub sprzedaje bez efektu (absorpcja), czy przybywa otwartych pozycji i ile było fałszywych wybić.</p>
 <h3>2. Sprawdza wybicie</h3>
-<p>Gdy cena wyjdzie poza krawędź o 0,15 ATR, rusza jedenaście testów. Najwięcej ważą open interest, zamknięcie świecy, wolumen i delta. Jeden z testów sprawdza, czy ruch potwierdza rynek spot, czyli kupno prawdziwego BTC, a nie samych kontraktów. Wyrok zapada dopiero na zamknięciu świecy 5 min. Powrót do zakresu oznacza fałszywe wybicie. Na potwierdzenie czeka najwyżej trzy świece.</p>
+<p>Gdy cena wyjdzie poza krawędź o 0,15 ATR, rusza jedenaście testów. Najwięcej ważą open interest, zamknięcie świecy, wolumen i delta. Jeden z testów sprawdza, czy ruch potwierdza rynek spot, czyli kupno prawdziwego BTC, a nie samych kontraktów. Wyrok zapada dopiero na zamknięciu świecy ${MIN} min. Jeśli pierwsza świeca wróci do zakresu, wybicie było fałszywe. Na potwierdzenie bot czeka najwyżej trzy świece, a gdy trwa retest, pięć.</p>
+<h3>Retest czy prawdziwy powrót do strefy</h3>
+<p>Po wybiciu cena często wraca do krawędzi. Bot ocenia wtedy obronę krawędzi od 0 do 100: gdzie zamyka się świeca (40 punktów), kto naciska w delcie (20), czy open interest ucieka (15), czy cofnięcie jest ciche (15) i czy krawędź odrzuciła cenę (10).</p>
+<ul><li><b>Retest obroniony:</b> cena dotknęła krawędzi, a świeca zamknęła się po stronie wybicia z co najmniej 50 punktami. Bot trzyma pozycję, a przed wejściem dostaje dodatkowy argument za.</li><li><b>Retest trwa:</b> świeca zamknęła się lekko w zakresie, ale bez nacisku. Dostaje jeszcze jedną świecę.</li><li><b>Prawdziwy powrót:</b> zamknięcie głębiej niż 0,35 ATR, zamknięcie w zakresie z mocnym naciskiem albo druga taka świeca z rzędu. Bot odpuszcza wybicie lub zamyka pozycję.</li></ul>
+<p>Stop działa przez cały czas, także w trakcie retestu.</p>
 <p>Dwóch rzeczy wysoka ocena nie nadrobi. Order flow musi być po stronie wybicia: potrzebna jest przewaga w delcie świecy i co najmniej jedna trzecia punktów za deltę, CVD i OFI razem. Open interest musi rosnąć od chwili sprzed wybicia.</p>
 <p>Wejście blokują też: ważna publikacja z USA w ciągu 15 minut, spread powyżej 0,01% ceny, arkusz z mniej niż 35% zwykłej ilości zleceń, brak świeżych danych albo zakres tak wąski, że prowizja zjada zysk.</p>
 <h3>Co się dzieje z odrzuconymi</h3>
-<p>Każde odrzucone i fałszywe wybicie bot śledzi jeszcze przez 90 minut i zapisuje, jaki wynik by dało. To nie są transakcje i nie zmieniają konta. W journalu, w części „Odrzucone wybicia”, widać, które powody odmowy pomagają, a które kosztują zysk.</p>
+<p>Każde odrzucone i fałszywe wybicie bot śledzi jeszcze przez ${dur(CFG.timeStopBars * BAR)} i zapisuje, jaki wynik by dało. To nie są transakcje i nie zmieniają konta. W journalu, w części „Odrzucone wybicia”, widać, które powody odmowy pomagają, a które kosztują zysk.</p>
 <h3>3. Krótki long lub short</h3>
-<p>Stop trafia w głąb zakresu, cel to co najmniej 2,2 ryzyka. Gdy zysk zrówna się z ryzykiem, stop przechodzi na zero. Pozycja kończy się też po 90 minutach albo gdy świeca zamknie się z powrotem w zakresie. Wynik uwzględnia prowizję 0,05% za wejście i tyle samo za wyjście, ale nie poślizg ceny.</p>
+<p>Stop trafia w głąb zakresu, cel to co najmniej 2,2 ryzyka. Gdy zysk zrówna się z ryzykiem, stop przechodzi na zero. Pozycja kończy się też po ${dur(CFG.timeStopBars * BAR)} albo gdy cena naprawdę wróci do zakresu. Wynik uwzględnia prowizję 0,05% za wejście i tyle samo za wyjście, ale nie poślizg ceny.</p>
 <h3>Co jest czym w 3D</h3>
 <p>Kolory opisane są dla wyglądu Noc. Wygląd zmienia się w Ustawieniach.</p>
-<ul><li>Złota szklana bryła to konsolidacja, złote kryształki to dotknięcia krawędzi, szare bryły to wcześniejsze konsolidacje. Pusta ramka to kandydat, który nie ma jeszcze wymaganej oceny.</li><li>Sprężyna łączy cenę z górną i dolną krawędzią zakresu. Im bliżej krawędzi, tym mocniej się ściska i świeci.</li><li>Im grubsza świeca, tym większy wolumen. Bieżąca świeca rozjaśnia się, gdy przybywa transakcji.</li><li>Kulki lecące do ceny to transakcje: zielone kupno z dołu, czerwona sprzedaż z góry. Im większa kulka, tym więcej pieniędzy. Duża transakcja puszcza falę, a jasna fala oznacza zamknięcie świecy.</li><li>„Ostatnie 60 s” to kupno (w górę) i sprzedaż (w dół) sekunda po sekundzie.</li><li>Słupki po prawej to arkusz zleceń. Rzędy w głąb pokazują, jak wyglądał przez ostatnie 80 sekund.</li><li>Ciemne słupki na tylnej ścianie to obrót na poszczególnych cenach.</li><li>Pasy na podłodze to delta, CVD kontraktów, CVD spotu (ciemniejszy) i open interest (fioletowy).</li><li>Półprzezroczyste pola z podpisem „Odrzucony” albo „Pułapka” pokazują, co stałoby się po wejściu, którego nie było: szare trwa, zielone dałoby zysk, czerwone stratę.</li><li>Różowa brama to ważna publikacja makro. Świecąca rozeta to likwidacja: czerwona longa, zielona shorta.</li></ul>
+<ul><li>Złota szklana bryła to konsolidacja, złote kryształki to dotknięcia krawędzi, szare bryły to wcześniejsze konsolidacje. Pusta ramka to kandydat, który nie ma jeszcze wymaganej oceny.</li><li>Sprężyna łączy cenę z górną i dolną krawędzią zakresu. Im bliżej krawędzi, tym mocniej się ściska i świeci.</li><li>Pas przy krawędzi pojawia się, gdy cena wraca po wybiciu: zielony to obroniony retest, złoty nierozstrzygnięty, czerwony prawdziwy powrót. Kryształ zostaje na świecy, przy której zapadł wyrok.</li><li>Im grubsza świeca, tym większy wolumen. Bieżąca świeca rozjaśnia się, gdy przybywa transakcji.</li><li>Kulki lecące do ceny to transakcje: zielone kupno z dołu, czerwona sprzedaż z góry. Im większa kulka, tym więcej pieniędzy. Duża transakcja puszcza falę, a jasna fala oznacza zamknięcie świecy.</li><li>„Ostatnie 60 s” to kupno (w górę) i sprzedaż (w dół) sekunda po sekundzie.</li><li>Słupki po prawej to arkusz zleceń. Rzędy w głąb pokazują, jak wyglądał przez ostatnie 80 sekund.</li><li>Ciemne słupki na tylnej ścianie to obrót na poszczególnych cenach.</li><li>Pasy na podłodze to delta, CVD kontraktów, CVD spotu (ciemniejszy) i open interest (fioletowy).</li><li>Półprzezroczyste pola z podpisem „Odrzucony” albo „Pułapka” pokazują, co stałoby się po wejściu, którego nie było: szare trwa, zielone dałoby zysk, czerwone stratę.</li><li>Różowa brama to ważna publikacja makro. Świecąca rozeta to likwidacja: czerwona longa, zielona shorta.</li></ul>
 <h3>Likwidacje</h3>
 <p>Jasne belki po prawej od świec pokazują, przy jakich cenach skupiają się likwidacje: nad ceną shortów, pod ceną longów. Dłuższa belka to większe skupisko. To zawsze model, bo giełdy nie podają cen likwidacji cudzych pozycji. Mapa jest podglądem i nie wpływa na decyzje bota.</p>
 <h3>Czego nie wiadomo</h3>
