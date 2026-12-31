@@ -2,12 +2,18 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { LOOKS, DEFAULT } from './theme.js';
 import { BAR, CFG, delta, clamp, volumeProfile } from './detector.js';
 import { netR } from './shadow.js';
 import { px, big, btc, num, hm, pct } from './format.js';
 
-export const COL = { buy: '#0a7f78', sell: '#d8492b', range: '#e8a800', oi: '#4b4fc4', cvd: '#2b3a4a', spot: '#7d92a6', macro: '#a1368a', ink: '#14212e', fog: '#d9e1e8', floor: '#cbd5de', mute: '#8b9aa8' };
-const BARS = 84, H = 27, FLOOR = -19, BOOK_X = 20, BINS = 46, SLICES = 20, FOV = 32;
+// Kolory bieżącego wyglądu, podmieniane przez setLook().
+export const COL = { ...LOOKS[DEFAULT].scene };
+const BARS = 66, H = 27, FLOOR = -19, BOOK_X = 20, BINS = 46, SLICES = 20, FOV = 32;
 const Z = { delta: 5, cvd: 9, spot: 13, oi: 17, wall: -7 };
 const col = c => new THREE.Color(c);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -20,7 +26,7 @@ export class Scene {
     r.toneMapping = THREE.NoToneMapping;
     this.lr = new CSS2DRenderer(); this.lr.domElement.className = 'labels';
     host.append(r.domElement, this.lr.domElement);
-    const s = this.s = new THREE.Scene(); s.background = col(COL.fog); s.fog = new THREE.Fog(COL.fog, 170, 420);
+    const s = this.s = new THREE.Scene(); s.background = col(COL.fog); s.fog = new THREE.Fog(COL.fog, 150, 380); this.tinted = [];
     this.cam = new THREE.PerspectiveCamera(FOV, 1, 1, 900);
     this.ctl = new OrbitControls(this.cam, r.domElement); this.ctl.enableDamping = true; this.ctl.maxPolarAngle = Math.PI * 0.56; this.ctl.minDistance = 18; this.ctl.maxDistance = 330;
     this.ctl.addEventListener('start', () => { this.fly = null; if (this.auto) { this.auto = false; this.onview?.(); } });
@@ -30,43 +36,59 @@ export class Scene {
     sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -75, right: 75, top: 60, bottom: -60, near: 10, far: 260 }); sun.shadow.bias = -0.0006; sun.shadow.normalBias = 0.05; sun.shadow.radius = 5;
     s.add(sun, sun.target);
 
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshLambertMaterial({ color: COL.floor }));
+    const floor = this.floor = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshLambertMaterial({ color: COL.floor }));
     floor.rotation.x = -Math.PI / 2; floor.position.y = FLOOR; floor.receiveShadow = true; s.add(floor);
+    const net = new THREE.GridHelper(720, 120, 0xffffff, 0xffffff); net.position.y = FLOOR + 0.03; Object.assign(net.material, { transparent: true, opacity: 0.16, depthWrite: false }); s.add(net); this.tinted.push([net.material, 'mute']);
 
     const box = new THREE.BoxGeometry(1, 1, 1);
-    const inst = (n, opt = {}, geo = box) => {
-      const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color: 0xffffff, ...opt }), n);
+    const inst = (n, { lit = true, ...opt } = {}, geo = box) => {
+      const mesh = new THREE.InstancedMesh(geo, new (lit ? THREE.MeshLambertMaterial : THREE.MeshBasicMaterial)({ color: 0xffffff, ...opt }), n);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.setColorAt(0, col('#fff')); mesh.frustumCulled = false; mesh.count = 0;
       mesh.castShadow = !opt.transparent; mesh.receiveShadow = !opt.transparent; s.add(mesh); return mesh;
     };
     this.bodies = inst(BARS + 2); this.wicks = inst(BARS + 2); this.deltas = inst(BARS + 2); this.cvd = inst(BARS + 2); this.oi = inst(BARS + 2); this.spot = inst(BARS + 2);
     this.prof = inst(60); this.prof.castShadow = false; this.book = inst(BINS * SLICES * 2); this.book.castShadow = false;
-    this.ghost = inst(10, { transparent: true, opacity: 0.1, depthWrite: false });
+    this.ghost = inst(10, { lit: false, transparent: true, opacity: 0.16, depthWrite: false });
     this.shades = inst(6, { transparent: true, opacity: 0.42, depthWrite: false });
-    this.parts = inst(420, {}, new THREE.SphereGeometry(0.5, 12, 8)); this.parts.receiveShadow = false;
+    this.parts = inst(2600, { lit: false }, new THREE.SphereGeometry(0.5, 8, 6)); this.parts.receiveShadow = this.parts.castShadow = false;
+    this.rings = inst(24, { lit: false, transparent: true, opacity: 0.85, depthWrite: false }, new THREE.TorusGeometry(1, 0.03, 6, 56)); this.beat = inst(130);
     this.bursts = inst(120, {}, new THREE.OctahedronGeometry(0.6)); this.touch = inst(80, {}, new THREE.OctahedronGeometry(0.42));
     this.orbs = inst(12, {}, new THREE.SphereGeometry(0.5, 20, 14)); this.liqs = inst(160); this.liqs.castShadow = false; this.gates = inst(8, { transparent: true, opacity: 0.3, depthWrite: false });
-    this.glass = this.zone(COL.range, 0.17); this.risk = this.zone(COL.sell, 0.24); this.gain = this.zone(COL.buy, 0.24);
-    this.poc = this.line(COL.range); this.now = this.line(COL.ink); this.stop = this.line(COL.sell); this.target = this.line(COL.buy); this.entry = this.line(COL.ink);
-    this.grid = Array.from({ length: 8 }, () => { const l = this.line(COL.mute); l.material.transparent = true; l.material.opacity = 0.35; return l; });
+    this.glass = this.zone('range', 0.17); this.risk = this.zone('sell', 0.24); this.gain = this.zone('buy', 0.24); this.cand = this.zone('mute', 0.08);
+    this.coils = inst(480, {}, new THREE.SphereGeometry(0.5, 7, 5));
+    this.poc = this.line('range'); this.now = this.line('ink'); this.stop = this.line('sell'); this.target = this.line('buy'); this.entry = this.line('ink');
+    this.grid = Array.from({ length: 8 }, () => { const l = this.line('mute'); l.material.transparent = true; l.material.opacity = 0.35; return l; });
 
-    this.labels = new Map(); this.slices = []; this.live = []; this.pops = []; this.tmp = new THREE.Object3D(); this.c = new THREE.Color();
+    this.labels = new Map(); this.slices = []; this.live = []; this.pops = []; this.waves = []; this.act = 0; this.tmp = new THREE.Object3D(); this.v = new THREE.Vector3(); this.c = new THREE.Color();
     this.lo = this.hi = 0; this.xo = 0; this.auto = true; this.view = 'overview'; this.dim = col(COL.fog);
     this.m.addEventListener('trade', e => this.addTrade(e.detail));
+    this.m.addEventListener('big', e => this.wave(e.detail.buy ? 'buy' : 'sell', e.detail.price, 9, 2200));
+    this.m.addEventListener('close', () => this.wave('ink', this.m.price, 6, 1600));
     this.m.addEventListener('liq', e => this.pops.push({ ...e.detail, born: performance.now() }));
     this.ray = new THREE.Raycaster(); this.mouse = null;
     r.domElement.addEventListener('pointermove', e => { const b = host.getBoundingClientRect(); this.mouse = { x: e.clientX - b.left, y: e.clientY - b.top, w: b.width, h: b.height }; });
     r.domElement.addEventListener('pointerleave', () => { this.mouse = null; });
-    new ResizeObserver(() => this.resize()).observe(host); this.resize();
+    // Poświata: pełny obraz w zakresie HDR, świeci tylko to, co jaśniejsze od zwykłych kolorów.
+    this.fx = new EffectComposer(r, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 })); this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.5, 0.55, 0.85);
+    this.fx.addPass(new RenderPass(s, this.cam)); this.fx.addPass(this.bloom); this.fx.addPass(new OutputPass()); this.slow = 0;
+    this.setLook(DEFAULT); new ResizeObserver(() => this.resize()).observe(host); this.resize();
   }
-  zone(color, opacity) {
+  setLook(id) {
+    const look = LOOKS[id]; Object.assign(COL, look.scene); this.glow = look.bloom; this.bloom.strength = look.bloom; this.bloom.threshold = look.cut ?? 0.85;
+    this.s.background.set(COL.fog); this.s.fog.color.set(COL.fog); this.dim.set(COL.fog); this.floor.material.color.set(COL.floor);
+    for (const [mat, key] of this.tinted) mat.color.set(COL[key]); this.tick = 0;
+  }
+  // Fala od ceny: duża transakcja albo zamknięcie świecy.
+  wave(key, price, size, ms) { if (document.hidden || reduced) return; this.waves.push({ key, price, size, ms, born: performance.now() }); if (this.waves.length > 24) this.waves.shift(); }
+  zone(key, opacity) { const color = COL[key];
+    
     const g = new THREE.BoxGeometry(1, 1, 1), m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false }));
-    m.add(new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color }))); m.visible = false; this.s.add(m); return m;
+    m.add(new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color, transparent: true }))); m.visible = false; this.tinted.push([m.material, key], [m.children[0].material, key]); this.s.add(m); return m;
   }
-  line(color) { const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color })); m.visible = false; this.s.add(m); return m; }
+  line(key) { const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: COL[key] })); m.visible = false; this.tinted.push([m.material, key]); this.s.add(m); return m; }
   resize() {
     const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return;
-    this.r.setSize(w, h); this.lr.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix();
+    this.r.setSize(w, h); this.fx.setPixelRatio(Math.min(devicePixelRatio, 1.5)); this.fx.setSize(w, h); this.lr.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix();
     if (!this.fly && this.auto) this.goto(this.view, true);
   }
 
@@ -75,15 +97,15 @@ export class Scene {
 
   // Kamera
   frame(name) {
-    const r = this.bot.range, w = r ? Math.min(80, r.n + 8) : 40;
+    const r = this.bot.range, w = r ? Math.min(BARS, r.n + 8) : 40;
     const V = {
-      overview: { at: [-30, -5, 0], dir: [0.10, 0.33, 1], w: 134, h: 54 },
+      overview: { at: [-19, -7.5, 0], dir: [0.24, 0.3, 1], w: 109, h: 53 },
       range: { at: [6 - w / 2 + 4, r ? (this.y(r.top) + this.y(r.bottom)) / 2 - 7 : -6, 0], dir: [0.30, 0.30, 1], w: w + 30, h: 47 },
       break: { at: [4, r ? this.y(this.bot.brk?.edge ?? this.m.price) : this.y(this.m.price), 0], dir: [0.42, 0.18, 1], w: 54, h: 31 },
       flow: { at: [15, this.y(this.m.price) * 0.7, -2], dir: [0.95, 0.35, 0.95], w: 44, h: 36 },
-      lanes: { at: [-28, FLOOR + 7, 6], dir: [-0.22, 0.42, 1], w: 92, h: 30 },
+      lanes: { at: [-22, FLOOR + 7, 6], dir: [-0.22, 0.42, 1], w: 78, h: 30 },
       liq: { at: [4, -2, 0], dir: [0.24, 0.16, 1], w: 66, h: 42 },
-      top: { at: [-26, 0, 2], dir: [0.02, 1, 0.42], w: 118, h: 50 },
+      top: { at: [-18, 0, 2], dir: [0.02, 1, 0.42], w: 104, h: 50 },
     }[name];
     const t = Math.tan(FOV * Math.PI / 360), d = Math.max(V.w / (2 * t * this.cam.aspect), V.h / (2 * t));
     const at = new THREE.Vector3(...V.at); return { at, pos: at.clone().add(new THREE.Vector3(...V.dir).normalize().multiplyScalar(d)) };
@@ -96,14 +118,14 @@ export class Scene {
   direct() { if (this.auto) this.goto({ SCAN: 'overview', RANGE: 'range', BREAK: 'break', POS: 'break', COOL: 'overview' }[this.bot.state]); }
 
   addTrade({ price, usd, buy }) {
-    if (document.hidden) return;
+    if (document.hidden) return; this.act = Math.min(1, this.act + usd / this.m.bigUsd);
     this.pile = this.pile || {}; const k = buy ? 'b' : 's', p = this.pile[k] || (this.pile[k] = { usd: 0 }); p.usd += usd; p.price = price; p.buy = buy;
   }
   flushTrades(now) {
-    if (now - (this.lf || 0) < 90) return; this.lf = now;
+    if (now - (this.lf || 0) < 70) return; this.lf = now;
     for (const p of Object.values(this.pile || {})) {
-      if (p.usd < this.m.bigUsd / 60) continue;
-      this.live.push({ ...p, born: now, dx: Math.random() * 7 - 2, dz: 7 + Math.random() * 7, size: clamp(Math.cbrt(p.usd / this.m.bigUsd) * 1.25, 0.22, 2.4) });
+      if (p.usd < this.m.bigUsd / 700) continue; if (p.usd > this.m.bigUsd / 8) this.wave(p.buy ? 'buy' : 'sell', p.price, 3.2, 900);
+      this.live.push({ ...p, born: now, dx: Math.random() * 13 - 3, dz: 5 + Math.random() * 10, side: Math.random() * 6 - 3, size: clamp(Math.cbrt(p.usd / this.m.bigUsd) * 1.25, 0.3, 2.6) });
     }
     this.pile = {}; if (this.live.length > 400) this.live.splice(0, this.live.length - 400);
   }
@@ -112,13 +134,16 @@ export class Scene {
     let l = this.labels.get(key);
     if (!l) { const d = document.createElement('div'); l = new CSS2DObject(d); this.s.add(l); this.labels.set(key, l); }
     if (l.txt !== text) { l.element.textContent = text; l.txt = text; }
-    const c = `tag ${cls}`; if (l.element.className !== c) { l.element.className = c; l.center.set({ test: 0, val: 0, range: 0, verdict: 0, liq: 0, price: 1, lane: 1, left: 1 }[cls] ?? 0.5, 0.5); }
+    const c = `tag ${cls}`; if (l.element.className !== c) { l.element.className = c; l.base = { test: 0, val: 0, range: 0, verdict: 0, liq: 0, price: 1, lane: 1, left: 1, cand: 0 }[cls] ?? 0.5; }
     l.position.set(x, y, z); l.used = this.tick;
+    // Podpis, który wyszedłby poza kadr, przesuwa się do środka.
+    const W = this.host.clientWidth, w = text.length * 6.9 + 16, sx = (this.v.set(x, y, z).project(this.cam).x + 1) / 2 * W; l.center.set(sx > 0 && sx < W && cls !== 'axis' ? clamp(l.base, 1 - (W - sx - 6) / w, (sx - 6) / w) : l.base, 0.5);
   }
-  put(mesh, i, x, y, z, sx, sy, sz, color, ry = 0) {
+  put(mesh, i, x, y, z, sx, sy, sz, color, ry = 0, glow = 1) {
     const o = this.tmp; o.position.set(x, y, z); o.scale.set(sx, Math.max(sy, 0.001), sz); o.rotation.set(0, ry, 0); o.updateMatrix();
-    mesh.setMatrixAt(i, o.matrix); mesh.setColorAt(i, this.c.set(color));
+    mesh.setMatrixAt(i, o.matrix); this.c.set(color); if (glow !== 1 && this.glow) this.c.multiplyScalar(glow); mesh.setColorAt(i, this.c);
   }
+  fade(mesh, i, f) { mesh.setColorAt(i, this.c.lerp(this.dim, f)); }
   done(mesh, n) { mesh.count = n; mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true; }
   bar(l, x0, x1, y, z, t = 0.12) { l.visible = true; l.position.set((x0 + x1) / 2, y, z); l.scale.set(Math.max(0.01, x1 - x0), t, t); }
   area(m, x0, x1, y0, y1, z0, z1) { m.visible = true; m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); m.scale.set(Math.max(0.01, x1 - x0), Math.max(0.01, Math.abs(y1 - y0)), z1 - z0); }
@@ -135,11 +160,11 @@ export class Scene {
     const k = this.hi ? 0.08 : 1; this.lo += (lo - this.lo) * k; this.hi += (hi - this.hi) * k;
     this.xo += (cur.t - this.xo) * (this.xo && cur.t - this.xo < 20 * BAR ? 0.12 : 1);
 
-    this.drawCandles(vis); this.drawLanes(vis); this.drawGrid(vis);
+    this.act *= 0.95; this.drawCandles(vis); this.drawLanes(vis); this.drawBeat(); this.drawCoils(rg); this.drawGrid(vis);
     if (this.tick % 20 === 1) this.wallProfile(vis);
     this.drawRange(rg); this.drawBook(now); this.drawTests(); this.drawPosition(pos); this.drawShadows(); this.drawLiq(L); this.drawMacro();
     this.flushTrades(now); this.drawParticles(now);
-    this.bar(this.now, -0.2, BOOK_X - 0.6, this.y(m.price), 0, 0.14);
+    this.bar(this.now, -0.2, BOOK_X - 0.6, this.y(m.price), 0, 0.1 + 0.12 * this.act);
     this.label('px', px(m.price), BOOK_X - 0.4, this.y(m.price), 0.4, 'price');
 
     for (const [key, l] of this.labels) if (l.used !== this.tick) { this.s.remove(l); l.element.remove(); this.labels.delete(key); }
@@ -147,15 +172,21 @@ export class Scene {
       const f = this.fly, t = clamp((now - f.t) / 1500), e = t * t * (3 - 2 * t);
       this.cam.position.lerpVectors(f.p0, f.pos, e); this.ctl.target.lerpVectors(f.a0, f.at, e); if (t >= 1) this.fly = null;
     }
-    this.ctl.update(); this.r.render(this.s, this.cam); this.lr.render(this.s, this.cam);
+    this.ctl.update();
+    // W trybie automatycznym kamera lekko krąży, żeby było czuć głębię.
+    if (this.auto && !reduced) { const a = 0.09 * Math.sin(now / 9000), d = this.fly ? 0 : a - (this.az ?? a); this.az = a; if (d) this.cam.position.sub(this.ctl.target).applyAxisAngle(this.cam.up, d).add(this.ctl.target); }
+    // Zbyt wolny komputer: poświata się wyłącza, reszta zostaje.
+    const dt = now - (this.pt || now); this.pt = now; if (this.glow && dt < 150) { this.slow = this.slow * 0.98 + dt * 0.02; if (this.slow > 45 && this.tick > 240) this.glow = 0; }
+    this.glow ? this.fx.render() : this.r.render(this.s, this.cam); this.lr.render(this.s, this.cam);
     if (this.tick % 5 === 0) this.hover(vis);
   }
 
   drawCandles(vis) {
+    const mv = Math.max(...vis.map(c => c.v)) || 1, n = vis.length - 1; // grubość świecy to wolumen
     vis.forEach((c, i) => {
-      const x = this.x(c.t), up = c.c >= c.o, a = this.y(c.o), b = this.y(c.c), color = up ? COL.buy : COL.sell;
-      this.put(this.bodies, i, x, (a + b) / 2, 0, 0.7, Math.max(Math.abs(a - b), 0.1), 1.5, color);
-      this.put(this.wicks, i, x, (this.y(c.h) + this.y(c.l)) / 2, 0, 0.13, this.y(c.h) - this.y(c.l), 0.13, color);
+      const g = i === n ? 1.25 + 1.6 * this.act : 1, x = this.x(c.t), up = c.c >= c.o, a = this.y(c.o), b = this.y(c.c), color = up ? COL.buy : COL.sell;
+      this.put(this.bodies, i, x, (a + b) / 2, 0, 0.74, Math.max(Math.abs(a - b), 0.1), 0.6 + 3.2 * Math.sqrt(c.v / mv), color, 0, g);
+      this.put(this.wicks, i, x, (this.y(c.h) + this.y(c.l)) / 2, 0, 0.13, this.y(c.h) - this.y(c.l), 0.13, color, 0, g);
     });
     this.done(this.bodies, vis.length); this.done(this.wicks, vis.length); this.bodies.boundingSphere = null;
   }
@@ -178,8 +209,34 @@ export class Scene {
   curtain(mesh, vis, v, z, color) {
     const ok = v.filter(x => x != null); if (ok.length < 2) return this.done(mesh, 0);
     const lo = Math.min(...ok), hi = Math.max(...ok); let n = 0;
-    v.forEach((x, i) => { if (x == null) return; const h = 0.3 + (x - lo) / (hi - lo || 1) * 3.6; this.put(mesh, n++, this.x(vis[i].t), FLOOR + h / 2, z, 0.92, h, 0.4, color); });
+    v.forEach((x, i) => { if (x == null) return; const h = 0.3 + (x - lo) / (hi - lo || 1) * 3.6; this.put(mesh, n, this.x(vis[i].t), FLOOR + h / 2, z, 0.92, h, 0.5, color); this.fade(mesh, n++, 0.5 * (1 - i / v.length)); });
     this.done(mesh, n);
+  }
+
+  // Puls rynku: kupno (w górę) i sprzedaż (w dół) w każdej z ostatnich 60 sekund.
+  drawBeat() {
+    const N = 60, t = this.m.now(), s0 = Math.floor(t / 1000) * 1000, by = new Map(this.m.secs.slice(-N - 2).map(s => [s.t, s])), mid = FLOOR + 4, w = 17 / N; let n = 0;
+    const all = [...by.values()].flatMap(s => [s.buy, s.sell]).sort((a, b) => a - b), mx = all[Math.floor(all.length * 0.92)] || 0; // pojedynczy skok nie spłaszcza reszty
+    this.bm = this.bm ? this.bm + (mx - this.bm) * 0.08 : mx;
+    for (let i = 0; i < N; i++) {
+      const s = by.get(s0 - i * 1000); if (!s) continue; const x = 18.4 - (i + (t - s0) / 1000) * w;
+      for (const [v, dir, color] of [[s.buy, 1, COL.buy], [s.sell, -1, COL.sell]]) { const h = 3.6 * Math.sqrt(clamp(v / (this.bm || 1))); if (h < 0.04) continue; this.put(this.beat, n, x, mid + dir * h / 2, 1.5, w * 0.72, h, 0.5, color, 0, i ? 1 : 2); this.fade(this.beat, n++, 0.7 * i / N); }
+    }
+    this.done(this.beat, n); if (n) this.label('beat', 'Ostatnie 60 s', 15, FLOOR - 0.6, 1.5, 'axis');
+  }
+
+  // Dwie sprężyny: od ceny do górnej i do dolnej krawędzi. Im bliżej krawędzi, tym mocniej ściśnięta i jaśniejsza.
+  drawCoils(rg) {
+    const st = this.bot.state, k = st === 'RANGE' ? rg : st === 'SCAN' ? this.bot.nearest : null, p = this.m.price, on = k && p < k.top && p > k.bottom; let n = 0;
+    this.cand.visible = false; if (!k) return this.done(this.coils, 0);
+    const T = this.y(k.top), B = this.y(k.bottom), P = this.y(p), H2 = T - B, scan = st === 'SCAN';
+    if (scan) { const s = clamp((k.score ?? 0) * 100 / 75), a = this.x(k.t0) - 0.5; this.area(this.cand, a, 1, B, T, -2.6, 2.6); this.cand.material.opacity = 0.04 + 0.1 * s; this.cand.children[0].material.opacity = 0.35 + 0.5 * s; this.label('cd', `Kandydat na konsolidację: ${Math.round((k.score ?? 0) * 100)}/75`, a, T + 1, 2.6, 'cand'); }
+    // Zwoje z kulek: ta sama grubość drutu przy każdym ściśnięciu.
+    if (on) for (const [from, len] of [[P, T - P], [B, P - B]]) {
+      const g = 1 - len / H2, r = 1 + 0.5 * g, d = 0.3 + 0.12 * g;
+      for (let i = 0; i < 240; i++) { const q = i / 239, a = q * Math.PI * 12; this.put(this.coils, n++, 3.2 + Math.cos(a) * r, from + q * len, Math.sin(a) * r, d, d, d, scan ? COL.mute : COL.range, 0, 0.8 + 1.8 * g * g); }
+    }
+    this.done(this.coils, n);
   }
 
   drawGrid(vis) {
@@ -194,7 +251,7 @@ export class Scene {
 
   wallProfile(vis) {
     const n = 54, p = volumeProfile(this.m.minutes, vis[0].t, this.m.now(), this.lo, this.hi, n), mx = Math.max(...p.bins) || 1, x0 = this.x(vis[0].t) - 0.5, h = H / n;
-    for (let i = 0; i < n; i++) { const w = p.bins[i] / mx * 26 + 0.02; this.put(this.prof, i, x0 + w / 2, -H / 2 + (i + 0.5) * h, Z.wall, w, h * 0.82, 0.5, '#a9b7c4'); }
+    for (let i = 0; i < n; i++) { const w = p.bins[i] / mx * 26 + 0.02; this.put(this.prof, i, x0 + w / 2, -H / 2 + (i + 0.5) * h, Z.wall, w, h * 0.82, 0.5, COL.wall); }
     this.done(this.prof, n);
   }
 
@@ -202,7 +259,7 @@ export class Scene {
     let n = 0;
     for (const p of this.bot.past.slice(-9)) {
       const a = Math.max(this.x(p.t0) - 0.5, -BARS), b = this.x(p.t1) + 0.5; if (b < -BARS + 1 || (rg && p.t0 === rg.t0)) continue;
-      this.put(this.ghost, n++, (a + b) / 2, (this.y(p.top) + this.y(p.bottom)) / 2, 0, b - a, this.y(p.top) - this.y(p.bottom), 3, COL.ink);
+      this.put(this.ghost, n++, (a + b) / 2, (this.y(p.top) + this.y(p.bottom)) / 2, 0, b - a, this.y(p.top) - this.y(p.bottom), 3, COL.mute);
       this.label(`h${n}`, `Konsolidacja ${hm(p.t0)}`, a + 5, this.y(p.bottom) - 0.9, 1.5, 'axis');
     }
     this.done(this.ghost, n);
@@ -211,7 +268,7 @@ export class Scene {
     this.area(this.glass, a, b, B, T, -3.2, 3.2);
     this.glass.material.opacity = active && !reduced ? 0.17 + 0.04 * Math.sin(performance.now() / 700) : 0.15;
     this.label('rt', `Góra ${px(rg.top)}`, a, T + 0.9, 3.2, 'range'); this.label('rb', `Dół ${px(rg.bottom)}`, a, B - 0.9, 3.2, 'range');
-    if (this.bot.info) { this.bar(this.poc, a, b, this.y(this.bot.info.poc), 3.2, 0.1); if (this.bot.state === 'RANGE') this.label('rp', `Najwięcej obrotu ${px(this.bot.info.poc)}`, a - 0.8, this.y(this.bot.info.poc), 3.4, 'left'); }
+    if (this.bot.info) { this.bar(this.poc, a, b, this.y(this.bot.info.poc), 3.2, 0.1); if (this.bot.state === 'RANGE' && this.host.clientWidth > 600) this.label('rp', `Najwięcej obrotu ${px(this.bot.info.poc)}`, a - 0.8, this.y(this.bot.info.poc), 3.4, 'left'); }
     let i = 0;
     for (const t of rg.touchTop) this.put(this.touch, i++, this.x(t), T + 0.5, 1.6, 1, 1, 1, COL.range);
     for (const t of rg.touchBottom) this.put(this.touch, i++, this.x(t), B - 0.5, 1.6, 1, 1, 1, COL.range);
@@ -221,11 +278,12 @@ export class Scene {
 
   // Arkusz zleceń: przedni rząd to stan na żywo, kolejne rzędy w głąb to przeszłość (co 4 s).
   drawBook(now) {
-    if (this.tick % 3) return;
+    if (this.tick % 2) return;
     const snap = this.m.bookReady ? this.m.bookBins(this.lo, this.hi, BINS) : null;
     if (snap) {
       const all = [...snap.bid, ...snap.ask].filter(v => v > 0).sort((a, b) => a - b), mx = all[Math.floor(all.length * 0.96)] || 1;
-      this.bmax = this.bmax ? this.bmax + (mx - this.bmax) * 0.05 : mx; this.slices[0] = snap;
+      this.bmax = this.bmax ? this.bmax + (mx - this.bmax) * 0.05 : mx; const o = this.slices[0], ease = (v, w) => v.map((x, i) => (w[i] ?? x) + (x - (w[i] ?? x)) * 0.3);
+      if (o) { snap.bid = ease(snap.bid, o.bid); snap.ask = ease(snap.ask, o.ask); } this.slices[0] = snap;
       if (now - (this.ls || 0) > 4000) { this.ls = now; this.slices.unshift(snap); this.slices.length = Math.min(this.slices.length, SLICES); }
     }
     let n = 0;
@@ -234,7 +292,7 @@ export class Scene {
       for (let i = 0; i < BINS; i++) for (const [v, color] of [[s.bid[i], COL.buy], [s.ask[i], COL.sell]]) {
         if (!v) continue; const y = this.y(s.lo + (i + 0.5) * s.size); if (Math.abs(y) > H / 2 + 0.5) continue;
         const w = clamp(v / this.bmax, 0.02, 1.25) * 9;
-        this.put(this.book, n, BOOK_X + w / 2, y, 0.6 - j * 0.8, w, H / BINS * 0.86, 0.7, color);
+        this.put(this.book, n, BOOK_X + w / 2, y, 0.6 - j * 0.8, w, H / BINS * 0.86, 0.7, color, 0, !j && v > this.bmax * 0.95 ? 1.9 : 1);
         this.book.setColorAt(n++, this.c.lerp(this.dim, fade));
       }
     });
@@ -242,7 +300,7 @@ export class Scene {
   }
 
   drawTests() {
-    if (this.bookSeen) this.label('bk', this.m.status?.book === 'łączę ponownie' ? 'Arkusz: łączę ponownie' : 'Arkusz zleceń', BOOK_X + 4, -H / 2 - 1.6, 1, 'soft');
+    if (this.bookSeen) this.label('bk', this.m.status?.book === 'łączę ponownie' ? 'Arkusz: łączę ponownie' : 'Arkusz zleceń', BOOK_X + 11, H / 2 + 0.6, 1, 'soft');
     const b = this.bot.brk; if (this.bot.state !== 'BREAK' || !b?.result) return this.done(this.orbs, 0);
     const up = b.dir > 0, base = this.y(b.edge), n = b.result.tests.length, step = 1.75;
     b.result.tests.forEach((t, i) => {
@@ -260,7 +318,7 @@ export class Scene {
     let n = 0; const z = -4.6, len = s => 0.4 + Math.min(1, s / L.max) * 16, quiet = this.bot.state === 'BREAK' && this.view !== 'liq', at = new Map([...L.longs, ...L.shorts].map(x => [x.price, x.size]));
     for (const x of [...L.longs, ...L.shorts]) {
       const y = this.y(x.price); if (Math.abs(y) > H / 2 + 0.3 || n >= 160 || x.size < L.max * 0.02) continue;
-      const w = len(x.size); this.put(this.liqs, n, 0.8 + w / 2, y, z, w, Math.max(0.16, L.step / (this.hi - this.lo) * H * 0.8), 1.1, COL.ink);
+      const w = len(x.size); this.put(this.liqs, n, 0.8 + w / 2, y, z, w, Math.max(0.16, L.step / (this.hi - this.lo) * H * 0.8), 1.1, COL.liq);
       this.liqs.setColorAt(n++, this.c.lerp(this.dim, 0.62 * (1 - Math.min(1, x.size / L.max))));
     }
     this.done(this.liqs, n);
@@ -307,15 +365,21 @@ export class Scene {
     const life = reduced ? 1 : 1100, y1 = this.y(this.m.price); let n = 0;
     this.live = this.live.filter(p => now - p.born < life + 500);
     for (const p of this.live) {
-      const t = clamp((now - p.born) / life), e = t * t, out = 1 - clamp((now - p.born - life) / 500), y = this.y(p.price), from = y + (p.buy ? -9 : 9);
-      const s = p.size * out; this.put(this.parts, n++, p.dx * (1 - e) + 0.2, from + (y - from) * e, p.dz * (1 - e) + 1, s, s, s, p.buy ? COL.buy : COL.sell);
+      const t = clamp((now - p.born) / life), e = t * t, out = 1 - clamp((now - p.born - life) / 500), y = this.y(p.price), from = y + (p.buy ? -11 : 11);
+      for (let j = 0; j < (reduced ? 1 : 6) && n < 2600; j++) { // głowa i smuga
+        const q = Math.max(0, t - j * 0.035), f = q * q, s = p.size * out * (1 - j * 0.15); if (j && q === 0) break;
+        this.put(this.parts, n, p.dx * (1 - f) + 0.2 + p.side * Math.sin(q * Math.PI), from + (y - from) * f, p.dz * (1 - f) + 1, s, s, s, p.buy ? COL.buy : COL.sell, 0, 2.4); if (j) this.fade(this.parts, n, j * 0.15); n++;
+      }
     }
     this.done(this.parts, n);
     this.m.big.filter(b => this.m.now() - b.t < 45000).slice(-2).forEach((b, i) => this.label(`b${i}`, `${b.buy ? 'Kupno' : 'Sprzedaż'} ${big(b.usd)}`, -7, y1 + (b.buy ? -5 - i * 1.9 : 5 + i * 1.9), 3, b.buy ? 'buy' : 'sell'));
+    n = 0; this.waves = this.waves.filter(w => now - w.born < w.ms);
+    for (const w of this.waves) { const t = (now - w.born) / w.ms, e = 1 - (1 - t) ** 3, s = 0.3 + w.size * e; this.put(this.rings, n, 0, this.y(w.price), 0.4, s, s, 1, COL[w.key], 0, 2); this.fade(this.rings, n++, t); }
+    this.done(this.rings, n);
     n = 0; this.pops = this.pops.filter(p => now - p.born < 9000);
     this.pops.slice(-10).forEach((p, j) => {
       const t = (now - p.born) / 9000, y = this.y(p.price), f = 1 - (1 - Math.min(1, t * 5)) ** 2, s = (1 - t) * clamp(Math.cbrt(p.usd / 40000), 0.5, 2.2);
-      for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; this.put(this.bursts, n++, Math.cos(a) * 2.4 * f, y + Math.sin(a) * 2.4 * f, 2.2, s, s, s, COL.ink, now / 400); }
+      for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; this.put(this.bursts, n++, Math.cos(a) * 2.4 * f, y + Math.sin(a) * 2.4 * f, 2.2, s, s, s, p.long ? COL.sell : COL.buy, now / 400, 2.6); }
       if (p.usd >= 20000 && (j >= this.pops.length - 2 || j >= 8)) this.label(`l${j}`, `Likwidacja ${p.long ? 'longa' : 'shorta'} ${big(p.usd)}`, 0, y + (p.long ? -3.4 : 3.4), 2.4, 'ink');
     });
     this.done(this.bursts, n);

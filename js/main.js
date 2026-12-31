@@ -4,11 +4,13 @@ import { RemoteBot } from './remote.js';
 import { Macro } from './macro.js';
 import { UI, INFO } from './ui.js';
 import { Journal } from './journal.js';
+import { LOOKS, paint } from './theme.js';
 import { btc, num, hm, px } from './format.js';
 
 const $ = id => document.getElementById(id);
 const q = new URLSearchParams(location.search), sim = q.has('symulacja');
-const KEY = 'sprezyna-v1';
+const KEY = 'sprezyna-v1', LOOK = 'sprezyna-wyglad';
+let look = q.get('wyglad'), view3d = null; try { look ??= localStorage.getItem(LOOK); } catch { /* bez zapisu */ } look = paint(look);
 const local = key => ({
   load() { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } },
   save(v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* tryb prywatny: konto żyje do zamknięcia karty */ } },
@@ -31,6 +33,11 @@ if (server) { $('iPass').disabled = $('iRisk').disabled = true; $('bReset').hidd
 $('bInfo').onclick = () => $('dlgInfo').showModal();
 $('bSim').onclick = () => { location.search = '?symulacja'; };
 $('bSet').onclick = () => { sync(); $('dlgSet').showModal(); };
+$('looks').append(...Object.entries(LOOKS).map(([id, t]) => {
+  const b = document.createElement('button'), i = document.createElement('i'); b.type = 'button'; b.dataset.id = id; b.setAttribute('aria-pressed', id === look);
+  i.append(...['fog', 'buy', 'sell', 'range', 'oi'].map(k => { const c = document.createElement('b'); c.style.background = t.scene[k]; return c; })); b.append(i, t.name);
+  b.onclick = () => { look = paint(id); try { localStorage.setItem(LOOK, id); } catch { /* bez zapisu */ } view3d?.setLook(id); for (const x of $('looks').children) x.setAttribute('aria-pressed', x.dataset.id === id); }; return b;
+}));
 const sync = () => { $('iPass').value = bot.cfg.passScore; $('iRisk').value = bot.cfg.riskPct; $('oPass').textContent = `${bot.cfg.passScore} / 100`; $('oRisk').textContent = `${num(bot.cfg.riskPct, 1)}%`; };
 $('iPass').oninput = e => { bot.cfg.passScore = +e.target.value; bot.save(); sync(); };
 $('iRisk').oninput = e => { bot.cfg.riskPct = +e.target.value; bot.save(); sync(); };
@@ -58,7 +65,7 @@ async function boot() {
 
 async function scene() {
   let S;
-  try { const { Scene } = await import('./scene.js'); S = new Scene($('stage'), market, bot, macro); }
+  try { const { Scene } = await import('./scene.js'); S = view3d = new Scene($('stage'), market, bot, macro); S.setLook(look); }
   catch (e) { console.error(e); const d = document.createElement('p'); d.className = 'fail'; d.textContent = 'Ta przeglądarka nie uruchomiła grafiki 3D (WebGL). Bot i opisy działają dalej. Włącz akcelerację sprzętową albo otwórz stronę w Chrome lub Edge.'; $('stage').append(d); return; }
   const V = [['auto', 'Kamera automatyczna'], ['overview', 'Całość'], ['range', 'Konsolidacja'], ['break', 'Cena teraz'], ['flow', 'Arkusz zleceń'], ['liq', 'Likwidacje'], ['lanes', 'Delta i OI'], ['top', 'Z góry']];
   const paint = () => [...$('views').children].forEach(b => b.setAttribute('aria-pressed', b.dataset.v === (S.auto ? 'auto' : S.view)));
