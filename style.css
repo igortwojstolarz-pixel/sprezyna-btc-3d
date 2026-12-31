@@ -89,7 +89,7 @@ dt { color: var(--soft); } dd { text-align: right; font-weight: 550; }
 #log { list-style: none; padding: 0 0 10px; }
 #log li { display: grid; grid-template-columns: 62px 1fr; padding: 3px 0; font-size: 14.5px; }
 #log time { color: var(--soft); }
-#log .enter, #log .win, #log .loss, #log .fake, #log .break { font-weight: 600; }
+#log .enter, #log .win, #log .loss, #log .fake, #log .break, #log .retest { font-weight: 600; }
 .tablewrap { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; white-space: nowrap; }
 td:only-child { white-space: normal; }

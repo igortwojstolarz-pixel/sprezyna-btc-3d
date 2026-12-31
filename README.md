@@ -1,6 +1,6 @@
-# Sprężyna: bot BTC 5 min w 3D
+# Sprężyna: bot BTC 15 min w 3D
 
-Wykrywa konsolidacje na BTCUSDT (Binance Futures, świece 5 min), sprawdza wybicia i otwiera krótkie longi lub shorty **na wirtualnym koncie**. Wszystko, co widzi, pokazuje w scenie 3D i opisuje po polsku. Nie łączy się z żadnym kontem giełdowym i nie wysyła zleceń.
+Wykrywa konsolidacje na BTCUSDT (Binance Futures, świece 15 min), sprawdza wybicia i otwiera krótkie longi lub shorty **na wirtualnym koncie**. Wszystko, co widzi, pokazuje w scenie 3D i opisuje po polsku. Nie łączy się z żadnym kontem giełdowym i nie wysyła zleceń.
 
 - `index.html`: dane na żywo
 - `index.html?symulacja`: wymyślony scenariusz ze wszystkimi etapami (`?symulacja=short` w drugą stronę)
@@ -10,7 +10,7 @@ Wykrywa konsolidacje na BTCUSDT (Binance Futures, świece 5 min), sprawdza wybic
 
 | Plik | Rola |
 |---|---|
-| `js/detector.js` | wskaźniki, konsolidacja, testy wybicia, plan pozycji, wszystkie progi w `CFG` |
+| `js/detector.js` | wskaźniki, konsolidacja, testy wybicia, plan pozycji, interwał świec w `MIN`, wszystkie progi w `CFG` |
 | `js/bot.js` | etapy pracy, konto na papierze |
 | `js/shadow.js` | śledzenie wybić, w które bot nie wszedł, i statystyki odmów |
 | `js/feed.js` | Binance: świece, transakcje, arkusz, likwidacje, open interest, rynek spot; symulacja |

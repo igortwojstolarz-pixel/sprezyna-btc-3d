@@ -2,12 +2,12 @@
 <html lang="pl"><meta charset="utf-8"><title>Testy silnika</title>
 <style>body{font:15px/1.5 system-ui;margin:30px}.f{color:#b00;font-weight:700}</style><h1>Testy silnika</h1><pre id="o"></pre>
 <script type="module">
-import { BAR, CFG, indicators, detectRange, breakoutTests, tradePlan, volumeProfile } from './js/detector.js';
+import { BAR, CFG, MIN, TF, maxHold, indicators, detectRange, breakoutTests, retestCheck, tradePlan, volumeProfile } from './js/detector.js';
 import { Market, SimFeed, LiveFeed } from './js/feed.js';
 import { Bot } from './js/bot.js';
 import { liquidationMap, liqPrice, bingxMap, usable } from './js/liq.js';
 import { openShadow, stepShadow, barShadow, netR, shadowStats, testPower } from './js/shadow.js';
-import { journalStats, toCSV, shadowsCSV } from './js/journal.js';
+import { Journal, journalStats, toCSV, shadowsCSV } from './js/journal.js';
 import { snapshot, RemoteBot } from './js/remote.js';
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { c ? pass++ : fail++; o.insertAdjacentHTML('beforeend', `<span class="${c ? '' : 'f'}">${c ? 'OK ' : 'BŁĄD'} ${n} ${x}</span>\n`); };
@@ -48,7 +48,7 @@ for (const dir of [1, -1]) {
   const n = dir > 0 ? 'long' : 'short', kinds = b.log.map(l => l.kind);
   ok(`${n}: konsolidacja wykryta na starcie`, start === 'RANGE'); ok(`${n}: fałszywe wybicie rozpoznane`, kinds.includes('fake'));
   ok(`${n}: jedna transakcja w dobrą stronę`, b.trades.length === 1 && b.trades[0].dir === dir, JSON.stringify(b.trades[0]));
-  const T0 = b.trades[0]; ok(`${n}: journal ma komplet danych`, T0 && T0.bars.length > 20 && T0.tests.length === 11 && T0.ctx.length >= 3 && T0.mfe >= T0.r && T0.mae <= 0 && T0.fees > 0, T0 && `mfe ${T0.mfe.toFixed(2)} mae ${T0.mae.toFixed(2)}, ${JSON.stringify(T0).length} znaków`);
+  const T0 = b.trades[0]; ok(`${n}: journal ma komplet danych`, T0 && T0.bars.length > 20 && T0.tests.length === 11 && T0.held === 1 && T0.ctx.length >= 3 && T0.mfe >= T0.r && T0.mae <= 0 && T0.fees > 0, T0 && `mfe ${T0.mfe.toFixed(2)} mae ${T0.mae.toFixed(2)}, ${JSON.stringify(T0).length} znaków`);
   ok(`${n}: saldo zgadza się z transakcjami`, Math.abs(10000 + b.trades.reduce((s, x) => s + x.usd, 0) - b.equity) < 1e-6);
   const G = b.shadows; ok(`${n}: fałszywe wybicie śledzone dalej`, G.length >= 1 && G[0].kind === 'fake' && G[0].dir === dir && Number.isFinite(G[0].r), G.map(g => `${g.kind} ${g.r?.toFixed(2)} ${g.reason}`).join('; '));
   ok(`${n}: transakcja nie ma ducha, konto liczy tylko transakcje`, !G.some(g => g.kind === 'reject' && Math.abs(g.t - T0.t0) < 1000));
@@ -64,6 +64,22 @@ for (const dir of [1, -1]) {
   ok('brak open interest też blokuje', ids({ ...good, oiPct: null }) === 'oi');
   ok('spot przeciwny wybiciu obniża ocenę, brak spotu nie', breakoutTests({ ...good, spot: -0.3 }).score < breakoutTests(good).score - 5 && Math.abs(breakoutTests({ ...good, spot: null }).score - breakoutTests(good).score) < 2);
   ok('short: warunki są lustrem', ids({ ...good, dir: -1, price: 94, candle: { o: 101, h: 102, l: 93, c: 94, v: 260, tb: 90 }, cvdNow: -90, ofi: -0.2, imbalance: -0.2, spot: -0.3 }) === ''); }
+// Retest czy prawdziwy powrót
+{ const X = { dir: 1, edge: 100, atr: 10, elapsed: 1, avgVol: 100, oiPct: 0.02, waited: false }, c = (o, h, l, c, v = 80, tb = v / 2) => ({ o, h, l, c, v, tb }), V = (k, x = {}) => retestCheck({ ...X, candle: k, ...x });
+  ok('daleko od krawędzi: to nie retest', V(c(108, 112, 104, 110)) === null);
+  const held = V(c(106, 107, 98, 104, 80, 42)), thin = V(c(104, 105, 98, 99.2, 80, 38)), push = V(c(104, 105, 98.5, 99.2, 190, 60), { oiPct: -0.3 }), deep = V(c(104, 105, 95, 96, 60, 32));
+  ok('knot w zakresie i zamknięcie nad krawędzią: retest obroniony', held.verdict === 'held' && held.hold > 80, held.hold.toFixed(0));
+  ok('lekko w zakresie bez nacisku: jeszcze jedna świeca', thin.verdict === 'wait' && thin.inside, thin.hold.toFixed(0)); ok('druga taka świeca z rzędu: powrót', V(c(104, 105, 98, 99.2, 80, 38), { waited: true }).verdict === 'back');
+  ok('lekko w zakresie z mocnym naciskiem: powrót', push.verdict === 'back', `${push.hold.toFixed(0)}, ${push.because}`); ok('głęboko w zakresie: powrót mimo spokoju', deep.verdict === 'back', deep.because);
+  const m2 = V({ o: 94, h: 102, l: 93, c: 96, v: 80, tb: 38 }, { dir: -1 }); ok('short: retest jest lustrem', m2.verdict === 'held' && Math.abs(m2.hold - held.hold) < 1e-9);
+  const K = { o: 99, h: 107, l: 98, c: 106, v: 60, tb: 40 }, B = { ...base, candle: K, cvdNow: 90, oiPct: 0.4, imbalance: 0.2, ofi: 0.2, liqShare: 0.01, spot: 0.3 }, quiet = breakoutTests(B), re = breakoutTests({ ...B, retest: held, volBest: 2.5 });
+  ok('obroniony retest wzmacnia ciche wybicie', re.score > quiet.score + 5 && re.tests.length === 12 && quiet.tests.length === 11, `${quiet.score.toFixed(0)} → ${re.score.toFixed(0)}`);
+  const run = (closes, tb = 38) => { const m = new Market(), b = new Bot(m, { blocking: () => null }, { load: () => ({}), save() {} }), rg = { t0: 0, t1: 0, top: 100, bottom: 80, width: 20, atr: 10 }; m.candles = [{ t: 0, o: 100, h: 107, l: 99, c: 106, v: 100, tb: 60, closed: true }]; m.oi = 1000; m.oiByBar.set(0, 1000);
+    Object.assign(b, { state: 'POS', range: rg, pos: { tf: MIN, dir: 1, entry: 106, sl: 90, sl0: 90, tp: 140, risk: 16, cost: 0.1, qty: 1, t: 0, checked: 0, bars: 0, atr: 10, range: rg, best: 0, worst: 0, tests: [] } });
+    closes.forEach((x, i) => { const k = { t: (i + 1) * BAR, o: 104, h: 105, l: Math.min(98, x), c: x, v: 80, tb, closed: true }; m.candles.push(k); m.oiByBar.set(k.t, 1000); m.price = x; m.clock = k.t + BAR; b.onClose({ late: false }); }); return b; };
+  const a = run([104]), w = run([99.2]), w2 = run([99.2, 99.2]), ok2 = run([99.2, 104]), d = run([95]);
+  ok('pozycja: obroniony retest jej nie zamyka', a.pos?.held === 1 && a.log[0].kind === 'retest'); ok('pozycja: płytkie zamknięcie w zakresie dostaje jedną świecę', w.pos && w.pos.rt.verdict === 'wait' && !w2.pos && w2.trades[0].reason.includes('druga świeca')); ok('pozycja: powrót nad krawędź ratuje retest', ok2.pos?.held === 1);
+  ok('pozycja: prawdziwy powrót ją zamyka', !d.pos && d.trades[0].reason.startsWith('prawdziwy powrót'), d.trades[0]?.reason); }
 // Płynność i spot
 { const m = new Market(); m.price = 50000; m.bookReady = true; const book = q => { m.bids = new Map([[49999.9, q], [49980, q]]); m.asks = new Map([[50000.1, q], [50020, q]]); };
   book(10); for (let i = 0; i < 100; i++) m.bookTop(i * 2000); const a = m.liquidity(); book(1); for (let i = 100; i < 106; i++) m.bookTop(i * 2000); const b = m.liquidity();
@@ -76,8 +92,9 @@ for (const dir of [1, -1]) {
   g = mk(); stepShadow(g, { t: 1000, h: 50300, l: 49800, c: 50000 }); ok('duch: stop i cel w jednej świecy to stop', g.reason === 'stop loss' && g.exit === 49900);
   g = mk(); stepShadow(g, at(50110)); const be = g.sl; stepShadow(g, at(50040, 2000)); ok('duch: po zysku 1R stop na zero', be === 50050 && g.reason === 'stop na zero' && Math.abs(g.r) < 0.1);
   g = mk(); stepShadow(g, at(50230)); const r0 = g.r; stepShadow(g, at(50700, 2000)); ok('duch: cel, a potem dalej mierzy ruch', g.exit === 50220 && g.r === r0 && Math.abs(g.best - 7) < 1e-9 && !g.done);
-  stepShadow(g, at(50000, 91 * 60000)); ok('duch: po 90 minutach koniec śledzenia', g.done && g.r === r0 && !stepShadow(g, at(1)));
-  g = mk(); ok('duch: 90 minut bez rozstrzygnięcia', stepShadow(g, at(50020, 90 * 60000)) && g.reason === 'minęło 90 minut' && g.done);
+  stepShadow(g, at(50000, maxHold(g) + 60000)); ok('duch: po limicie czasu koniec śledzenia', g.done && g.r === r0 && !stepShadow(g, at(1)));
+  g = mk(); ok('duch: limit czasu bez rozstrzygnięcia', !stepShadow(g, at(50020, 90 * 60000)) && stepShadow(g, at(50020, 270 * 60000)) && g.reason === 'minęło 4 h 30 min' && g.done, g.reason);
+  g = { ...mk(), tf: undefined }; ok('duch z czasów 5 min kończy się po 90 minutach', stepShadow(g, at(50020, 90 * 60000)) && g.done);
   g = mk(); const f = mk('fake'); ok('duch: powrót do zakresu kończy odmowę, nie pułapkę', barShadow(g, { t: 0, c: 49980 }) && !barShadow(f, { t: 0, c: 49980 }) && g.t1 === BAR);
   const S = [{ ...mk(), r: -1, tests: [{ name: 'A', s: 0.1 }] }, { ...mk(), r: 2, why: ['oi', 'score'], tests: [{ name: 'A', s: 0.9 }] }, { ...mk('fake'), r: -1, why: [] }, mk()], T = shadowStats(S), P = testPower([{ r: 1, tests: [{ name: 'A', s: 1 }] }], S)[0];
   ok('statystyki odmów i testów', T.reject.n === 2 && T.reject.avg === 0.5 && T.fake.n === 1 && T.open === 1 && T.why.find(w => w.id === 'oi').n === 2 && T.why.find(w => w.id === 'score').n === 1 && P.pass.n === 2 && P.pass.avg === 1.5 && P.fail.avg === -1);
@@ -116,6 +133,10 @@ for (const dir of [1, -1]) {
 { const tr = [100, -50, -50, 200].map((u, i) => ({ usd: u, r: u / 50, t0: i, t1: i + 1, dir: 1, entry: 1, exit: 2, reason: 'cel' })), J = journalStats(tr, 10200);
   ok('statystyki journala', J.start === 10000 && J.wins === 2 && J.winRate === 50 && J.pf === 3 && Math.abs(J.dd - 100 / 10100 * 100) < 1e-9 && J.avgR === 1);
   const csv = toCSV([{ ...tr[0], note: '=1+1; "x"' }]); ok('CSV: przecinki, cudzysłowy, bez formuł', csv.includes('100,00') && csv.includes(`"'=1+1; ""x"""`) && csv.split('\r\n').length === 2); }
+// Interwał
+{ const old = { usd: -27, r: -1, t0: 1, t1: 2, dir: 1, entry: 1, exit: 1, reason: 'stop loss' }, root = document.createElement('div'), b = { trades: [old, { ...old, tf: MIN, r: 2, usd: 50 }], shadows: [], equity: 10023, m: { price: 1 } }, J = new Journal(root, b, false);
+  J.render(); ok('stara transakcja 5 min zostaje w journalu z dopiskiem', root.textContent.split('świece 5 min').length === 2 && root.textContent.includes('2'));
+  ok('zapytania i strumienie używają jednego interwału', MIN === 15 && TF === '15m' && BAR === 900000); }
 // Bot na serwerze
 { const m = new Market(); m.price = 49000; let saved = null; const R = new RemoteBot(m, 'https://przyklad.invalid/', { load: () => ({ 5: 'moja notatka' }), save: v => { saved = { ...v }; } });
   ok('przed pierwszym kontaktem strona wie, że nie ma danych', R.offline && !R.seen && R.health()[0] === 'bot na serwerze' && R.url === 'https://przyklad.invalid');
@@ -124,7 +145,7 @@ for (const dir of [1, -1]) {
   let ev = 0; R.addEventListener('state', () => ev++); const s = snapshot(src); R.apply(s, src.trades.map(t => ({ ...t })));
   ok('stan z serwera odtworzony w przeglądarce', !R.offline && R.state === 'POS' && ev === 1 && R.equity === 10100 && R.cfg.passScore === 70 && R.past.length === 9 && !('trades' in s) && s.rev === '1-6');
   ok('wynik otwartej pozycji liczony z bieżącej ceny', Math.abs(R.pnl().usd - (10 - (48900 + 49000) * 0.1 * 0.0005)) < 1e-9);
-  ok('stary serwer bez duchów nie psuje strony', !R.old && Array.isArray(R.shadows)); { const { srev, ...old } = s; R.apply(old, null); ok('strona rozpoznaje serwer sprzed aktualizacji', R.old); R.apply({ ...s, srev: '1-1-1-1' }, null, [{ r: 1 }]); ok('duchy z serwera odczytane', !R.old && R.shadows.length === 1); }
+  ok('stary serwer bez duchów nie psuje strony', !R.old && Array.isArray(R.shadows)); { const { srev, ...old } = s; R.apply(old, null); ok('strona rozpoznaje serwer sprzed aktualizacji', R.old); const { tf, ...five } = s; R.apply(five, null, []); const was = R.tf; R.apply(s, null, []); ok('strona rozpoznaje serwer na 5 min', was === 5 && R.tf === MIN); R.apply({ ...s, srev: '1-1-1-1' }, null, [{ r: 1 }]); ok('duchy z serwera odczytane', !R.old && R.shadows.length === 1); }
   R.trades[0].note = 'nowa'; R.save(); ok('notatki zostają lokalnie i wracają do transakcji', saved[5] === 'nowa');
   R.seen = Date.now() - 60000; ok('cisza serwera wykryta', R.offline); }
 o.append(`\n${pass} zaliczonych, ${fail} błędów`); document.title = `${pass}/${pass + fail}`;

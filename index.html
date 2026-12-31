@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sprężyna: bot BTC 5 min w 3D</title>
+<title>Sprężyna: bot BTC 15 min w 3D</title>
 <meta name="description" content="Bot na papierze, który na żywo wykrywa konsolidacje BTC, sprawdza wybicia i pokazuje wszystko w 3D.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2314212e'/><rect x='5' y='11' width='17' height='10' fill='%23e8a800'/><path d='M22 16V6h5' stroke='%23fff' stroke-width='3' fill='none'/></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -14,7 +14,7 @@
 </head>
 <body>
 <header>
-  <div class="brand"><strong>Sprężyna</strong><span>BTC, 5 min, konto na papierze</span></div>
+  <div class="brand"><strong>Sprężyna</strong><span>BTC, 15 min, konto na papierze</span></div>
   <div class="quote"><b id="price">Łączę…</b><span id="chg"></span></div>
   <div class="equity"><b id="equity"></b><span id="equityNote"></span></div>
   <div class="links"><span id="conn" class="conn">łączę</span><button id="bJournal">Journal</button><button id="bSim">Symulacja</button><button id="bInfo">Jak to działa</button><button id="bSet">Ustawienia</button></div>
@@ -35,6 +35,7 @@
 
   <aside id="side">
     <section id="secBreak" hidden><h2>Test wybicia <em id="brkScore"></em></h2><p id="brkNote" class="note"></p><div id="tests" class="rows"></div></section>
+    <section id="secRetest" hidden><h2>Retest czy powrót <em id="rtScore"></em></h2><p id="rtNote" class="note"></p><div id="rtSigns" class="rows"></div></section>
     <section id="secPos" hidden><h2>Otwarta pozycja <em id="posPnl"></em></h2><dl id="posFacts"></dl></section>
     <section><h2><i style="--c:var(--range)"></i><span id="rngTitle">Konsolidacja</span> <em id="rngScore"></em></h2><p id="rngNote" class="note"></p><dl id="rngFacts"></dl><div id="criteria" class="rows"></div></section>
     <section><h2><i style="--c:linear-gradient(90deg,var(--buy) 50%,var(--sell) 50%)"></i>Order flow</h2><p id="flowNote" class="note"></p>
