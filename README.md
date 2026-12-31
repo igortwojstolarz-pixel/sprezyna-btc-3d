@@ -19,6 +19,7 @@ Wykrywa konsolidacje na BTCUSDT (Binance Futures, świece 5 min), sprawdza wybic
 | `server/`, `js/remote.js` | bot 24/7 na serwerze i jego podgląd na stronie |
 | `js/journal.js` | journal transakcji, statystyki, eksport CSV |
 | `js/scene.js`, `js/ui.js` | widok 3D, opisy i panele |
+| `js/theme.js` | wersje wyglądu: Noc, Żar, Dzień |
 
 GitHub Actions (`.github/workflows/pages.yml`) publikuje stronę i co 10 minut lub rzadziej odświeża dane o likwidacjach, a co około 30 minut kalendarz makro. GitHub wyłącza harmonogram po 60 dniach bez zmian w repozytorium, wtedy trzeba go włączyć ponownie w zakładce Actions.
 

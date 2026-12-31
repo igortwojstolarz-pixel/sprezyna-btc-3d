@@ -36,12 +36,12 @@
   <aside id="side">
     <section id="secBreak" hidden><h2>Test wybicia <em id="brkScore"></em></h2><p id="brkNote" class="note"></p><div id="tests" class="rows"></div></section>
     <section id="secPos" hidden><h2>Otwarta pozycja <em id="posPnl"></em></h2><dl id="posFacts"></dl></section>
-    <section><h2><i style="--c:#e8a800"></i><span id="rngTitle">Konsolidacja</span> <em id="rngScore"></em></h2><p id="rngNote" class="note"></p><dl id="rngFacts"></dl><div id="criteria" class="rows"></div></section>
-    <section><h2><i style="--c:linear-gradient(90deg,#0a7f78 50%,#d8492b 50%)"></i>Order flow</h2><p id="flowNote" class="note"></p>
+    <section><h2><i style="--c:var(--range)"></i><span id="rngTitle">Konsolidacja</span> <em id="rngScore"></em></h2><p id="rngNote" class="note"></p><dl id="rngFacts"></dl><div id="criteria" class="rows"></div></section>
+    <section><h2><i style="--c:linear-gradient(90deg,var(--buy) 50%,var(--sell) 50%)"></i>Order flow</h2><p id="flowNote" class="note"></p>
       <div class="split" aria-hidden="true"><span id="splitBuy"></span></div><dl id="flowFacts"></dl></section>
-    <section><h2><i style="--c:#4b4fc4"></i>Open interest</h2><p id="oiNote" class="note"></p><dl id="oiFacts"></dl></section>
-    <section><h2><i style="--c:#14212e"></i>Najbliższe likwidacje</h2><p id="liqNote" class="note"></p><ul id="liqList" class="liq"></ul><p id="liqSrc" class="src"></p></section>
-    <section><h2><i style="--c:#a1368a"></i>Makro</h2><p id="macroNote" class="note"></p><ul id="events"></ul><h3>Nagłówki, które mogą ruszyć BTC</h3><ul id="news"></ul></section>
+    <section><h2><i style="--c:var(--oi)"></i>Open interest</h2><p id="oiNote" class="note"></p><dl id="oiFacts"></dl></section>
+    <section><h2><i style="--c:var(--ink)"></i>Najbliższe likwidacje</h2><p id="liqNote" class="note"></p><ul id="liqList" class="liq"></ul><p id="liqSrc" class="src"></p></section>
+    <section><h2><i style="--c:var(--macro)"></i>Makro</h2><p id="macroNote" class="note"></p><ul id="events"></ul><h3>Nagłówki, które mogą ruszyć BTC</h3><ul id="news"></ul></section>
   </aside>
 
   <section class="dock">
@@ -54,6 +54,8 @@
 <dialog id="dlgInfo"><form method="dialog"><button aria-label="Zamknij">Zamknij</button></form><div id="infoBody"></div></dialog>
 <dialog id="dlgSet"><form method="dialog"><button aria-label="Zamknij">Zamknij</button></form>
   <h2>Ustawienia</h2>
+  <h3>Wygląd</h3>
+  <div class="looks" id="looks" role="group" aria-label="Wygląd"></div>
   <label>Wymagana ocena wybicia <output id="oPass"></output><input type="range" id="iPass" min="40" max="90" step="1"></label>
   <p class="note">Wyżej: mniej transakcji, ostrzejszy filtr. Domyślnie 62.</p>
   <label>Ryzyko na transakcję <output id="oRisk"></output><input type="range" id="iRisk" min="0.1" max="2" step="0.1"></label>
