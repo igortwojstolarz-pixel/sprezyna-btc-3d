@@ -9,6 +9,7 @@ import { Market, LiveFeed, SimFeed, fetchMinutes } from '../js/feed.js';
 import { Bot } from '../js/bot.js';
 import { Macro } from '../js/macro.js';
 import { snapshot } from '../js/remote.js';
+import { Phone } from '../js/notify.js';
 
 const env = process.env, root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const DIR = env.STATE_DIRECTORY || path.join(root, 'state'), PORT = +env.PORT || 8787, BIND = env.BIND || '127.0.0.1', SIM = env.SIM === '1';
@@ -41,9 +42,11 @@ const store = {
 
 const market = new Market(), macro = new Macro(), bot = new Bot(market, macro, store);
 const feed = SIM ? new SimFeed(market, { barMs: +env.SIM_BAR_MS || 7000 }) : new LiveFeed(market);
+// Symulacja nie dzwoni na telefon, chyba że test podał własny adres.
+const phone = new Phone({ topic: SIM && !env.NTFY_URL ? '' : env.NTFY_TOPIC, level: env.POWIADOMIENIA || 'wszystko', url: env.NTFY_URL || undefined, say });
 bot.away = 'bot był wyłączony';
 bot.log = read('log.json', []);
-bot.addEventListener('log', e => { say(e.detail.text); logDirty = true; });
+bot.addEventListener('log', e => { say(e.detail.text); logDirty = true; phone.push(e.detail.kind, e.detail.text); });
 let logDirty = false;
 setInterval(() => { if (logDirty) { logDirty = false; write('log.json', bot.log); } }, 5000);
 
@@ -55,7 +58,7 @@ const buildMacro = () => new Promise(ok => execFile('python3', [path.join(root, 
   (e, out) => { if (e) say(`Kalendarz makro: ${e.message.split('\n')[0]}`); ok(); }));
 
 let cache = { t: 0, body: '' };
-const state = () => { if (Date.now() - cache.t > 500) cache = { t: Date.now(), body: JSON.stringify(snapshot(bot, { started, sim: SIM })) }; return cache.body; };
+const state = () => { if (Date.now() - cache.t > 500) cache = { t: Date.now(), body: JSON.stringify(snapshot(bot, { started, sim: SIM, phone: phone.on })) }; return cache.body; };
 const routes = {
   '/state': state,
   '/trades': () => JSON.stringify(bot.trades.slice(-500)),
@@ -78,7 +81,8 @@ if (!SIM) {
   await macro.start(() => {});
   await bot.catchUp(fetchMinutes);
 } else { bot.pos = null; bot.shadows = bot.shadows.filter(s => s.r != null).map(s => ({ ...s, done: true })); } // symulacja zaczyna scenariusz od nowa
-bot.init();
+bot.init(); phone.ready = true;
+say(`Powiadomienia na telefon: ${phone.on ? 'włączone' : 'wyłączone'}.`);
 market.refreshLiq(); setInterval(() => market.refreshLiq(), 10000);
 
 // Strażnik: gdy dane staną mimo połączenia, proces się kończy, a systemd startuje go od nowa.

@@ -63,6 +63,18 @@ PASS_SCORE=62
 # Ryzyko na transakcję w procentach wirtualnego konta, od 0.1 do 2
 RISK_PCT=0.5
 EOF
+  # Kanał powiadomień: losowa nazwa powstaje raz, na tym serwerze, i zostaje przy aktualizacjach.
+  if ! grep -q '^NTFY_TOPIC=' /etc/sprezyna.env; then
+    cat >> /etc/sprezyna.env <<EOF
+# Powiadomienia na telefon: wszystko, transakcje albo nie
+POWIADOMIENIA=wszystko
+# Kanał w aplikacji ntfy. Działa jak hasło, nie pokazuj go nikomu.
+NTFY_TOPIC=sprezyna-$(head -c 600 /dev/urandom | LC_ALL=C tr -dc 'a-hjkmnp-z2-9' | cut -c1-14)
+EOF
+  fi
+  if [ -n "${NTFY_URL:-}" ] && ! grep -q '^NTFY_URL=' /etc/sprezyna.env; then echo "NTFY_URL=$NTFY_URL" >> /etc/sprezyna.env; fi
+  chmod 600 /etc/sprezyna.env
+  install -m 755 "$APP/app/server/telefon.sh" /usr/local/bin/sprezyna-telefon
 
   step "Usługa"
   cat > /etc/systemd/system/sprezyna.service <<EOF
@@ -115,6 +127,7 @@ EOF
   systemctl restart caddy
   if wait_for "https://$ADDR/state" ${CURL_OPTS:-}; then
     printf '\nGOTOWE. Adres bota: https://%s\nPodaj ten adres, żeby podłączyć stronę.\n' "$ADDR"
+    sprezyna-telefon || true
   else
     journalctl -u caddy -n 15 --no-pager
     die "Bot działa, ale adres https://$ADDR nie odpowiada. Sprawdź, czy porty 80 i 443 są otwarte."
