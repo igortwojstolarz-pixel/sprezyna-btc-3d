@@ -2,7 +2,7 @@ name: Test instalacji na serwerze
 on:
   push:
     branches: [main]
-    paths: ["server/**", "js/bot.js", "js/feed.js", "js/remote.js", "js/detector.js", "js/macro.js", "tools/macro.py", "package.json", ".github/workflows/server.yml"]
+    paths: ["server/**", "js/bot.js", "js/feed.js", "js/remote.js", "js/shadow.js", "js/detector.js", "js/macro.js", "tools/macro.py", "package.json", ".github/workflows/server.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,6 +27,7 @@ jobs:
           [ "$before" = "$after" ] && [ "$(count)" -ge 1 ]
           [ "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost/../../etc/passwd)" = 404 ]
           [ "$(curl -sk -o /dev/null -w '%{http_code}' -X POST https://localhost/state)" = 404 ]
+          get /shadows | python3 -c 'import json,sys; s=json.load(sys.stdin); print(len(s), "odrzuconych, wyniki:", [round(x["r"], 2) for x in s if x["r"] is not None]); assert s, "brak śledzenia odrzuconych wybić"'
           journalctl -u sprezyna -n 40 --no-pager
           systemctl show sprezyna -p MemoryCurrent -p User
       - name: Aktualizacja zostawia konto
