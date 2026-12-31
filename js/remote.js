@@ -5,16 +5,16 @@ import { Bot } from './bot.js';
 const clean = r => r && JSON.parse(JSON.stringify(r));
 
 export function snapshot(bot, extra = {}) {
-  const { state, range, nearest, past, fakes, brk, pos, info, equity, log, cfg, trades } = bot, last = trades[trades.length - 1];
+  const { state, range, nearest, past, fakes, brk, pos, info, equity, log, cfg, trades } = bot, last = trades[trades.length - 1], sh = bot.shadows ?? [];
   return clean({ v: 1, now: Date.now(), state, range, nearest, past: past.slice(-9), fakes, brk, pos, info, equity, log: log.slice(0, 60),
-    cfg: { passScore: cfg.passScore, riskPct: cfg.riskPct }, bad: bot.ind ? bot.health() : ['start bota'], rev: `${trades.length}-${last?.t1 ?? 0}`, ...extra });
+    cfg: { passScore: cfg.passScore, riskPct: cfg.riskPct }, bad: bot.ind ? bot.health() : ['start bota'], rev: `${trades.length}-${last?.t1 ?? 0}`, srev: `${sh.length}-${sh.filter(s => s.r != null).length}-${sh.filter(s => s.done).length}-${sh[sh.length - 1]?.t ?? 0}`, ...extra });
 }
 
 export class RemoteBot extends EventTarget {
   constructor(market, url, notes) {
     super();
     Object.assign(this, { m: market, url: url.replace(/\/$/, ''), store: notes, notes: notes.load(), remote: true });
-    Object.assign(this, { state: 'SCAN', range: null, nearest: null, past: [], fakes: [], brk: null, pos: null, info: null, equity: 0, log: [], trades: [], cfg: { passScore: 62, riskPct: 0.5 }, bad: [], seen: 0, rev: null });
+    Object.assign(this, { state: 'SCAN', range: null, nearest: null, past: [], fakes: [], brk: null, pos: null, info: null, equity: 0, log: [], trades: [], shadows: [], srev: null, old: false, cfg: { passScore: 62, riskPct: 0.5 }, bad: [], seen: 0, rev: null });
   }
   get offline() { return Date.now() - this.seen > 25000; }
   start() {
@@ -30,9 +30,12 @@ export class RemoteBot extends EventTarget {
     const s = await this.get('/state'); if (s.v !== 1) throw new Error('nieznana wersja');
     // Najpierw transakcje, potem stan, żeby opis nie wskazywał na wpis, którego jeszcze nie ma.
     const trades = s.rev !== this.rev ? await this.get('/trades') : null;
-    this.apply(s, trades);
+    const shadows = s.srev && s.srev !== this.srev ? await this.get('/shadows') : null;
+    this.apply(s, trades, shadows);
   }
-  apply(s, trades) {
+  apply(s, trades, shadows) {
+    this.old = !s.srev; // serwer sprzed aktualizacji nie zna duchów
+    if (shadows) { this.shadows = shadows; this.srev = s.srev; }
     const was = this.state;
     if (trades) { this.trades = trades; this.rev = s.rev; for (const t of trades) if (this.notes[t.t0]) t.note = this.notes[t.t0]; }
     for (const k of ['state', 'range', 'nearest', 'past', 'fakes', 'brk', 'pos', 'info', 'equity', 'log', 'cfg', 'bad', 'started', 'sim']) this[k] = s[k] ?? null;

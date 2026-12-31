@@ -4,6 +4,8 @@ import { liquidationMap, bingxMap, usable } from './liq.js';
 
 const REST = 'https://fapi.binance.com';
 const WS = 'wss://fstream.binance.com';
+// Publiczne dane rynku spot, osobny adres Binance tylko do odczytu.
+const SPOT = 'https://data-api.binance.vision', SPOT_WS = 'wss://data-stream.binance.vision';
 const SYM = 'BTCUSDT', sym = 'btcusdt';
 
 export class Market extends EventTarget {
@@ -13,6 +15,7 @@ export class Market extends EventTarget {
     this.bids = new Map(); this.asks = new Map(); this.bookReady = false; this.best = null;
     this.price = 0; this.oi = null; this.oiT = 0; this.mark = 0; this.index = 0; this.funding = null; this.nextFunding = 0;
     this.secs = []; this.liqs = []; this.big = []; this.lastTradeT = 0; this.clock = 0; this.bigUsd = 500000;
+    this.spot = new Map(); this.spotT = 0; this.spotPrice = 0; this.bookS = [];
     this.hourly = []; this.liqData = null; this.liqMap = null;
   }
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
@@ -60,6 +63,24 @@ export class Market extends EventTarget {
     this.liqs.push(l); if (this.liqs.length > 300) this.liqs.shift(); this.emit('liq', l);
   }
   setOI(t, oi) { this.oi = oi; this.oiT = t; }
+  setSpot(t, v, tb, price, at) {
+    this.spot.set(t, { v, tb }); if (this.spot.size > 700) this.spot.delete(this.spot.keys().next().value);
+    if (at >= this.spotT) { this.spotT = at; this.spotPrice = price; }
+  }
+  // Przewaga agresywnych kupujących na spocie w danej świecy, od -1 do 1. Null, gdy danych nie ma albo stanęły.
+  spotShare(t) { const s = this.spot.get(t); return s?.v && this.now() - this.spotT < 20000 ? (2 * s.tb - s.v) / s.v : null; }
+
+  // Co 2 s zapisuje spread i ilość zleceń do 0,1% od ceny. Normą jest mediana z ostatniej godziny.
+  sampleBook(t) {
+    const last = this.bookS[this.bookS.length - 1]; if (last && t - last.t < 2000) return;
+    const b = this.best, d = this.imbalance(0.001); if (!b || !d) return;
+    this.bookS.push({ t, spread: Math.max(0, b.a - b.b) / b.a, depth: d.bid + d.ask }); if (this.bookS.length > 1800) this.bookS.shift();
+  }
+  liquidity() {
+    const s = this.bookS; if (!s.length) return null;
+    const med = a => a.sort((x, y) => x - y)[Math.floor(a.length / 2)], now = s.slice(-5), depth = med(now.map(x => x.depth));
+    return { spread: med(now.map(x => x.spread)), depth, ratio: s.length >= 60 ? depth / med(s.map(x => x.depth)) : null };
+  }
 
   // Najlepsze oferty + OFI według Conta, Kukanova i Stoikova.
   bookTop(t) {
@@ -72,7 +93,7 @@ export class Market extends EventTarget {
       const e = (n.b >= o.b ? n.qb : 0) - (n.b <= o.b ? o.qb : 0) - (n.a <= o.a ? n.qa : 0) + (n.a >= o.a ? o.qa : 0);
       const s = this.sec(t); s.ofi += e; s.ofiAbs += Math.abs(e);
     }
-    this.best = n;
+    this.best = n; this.sampleBook(t);
   }
   flow(ms) {
     const from = this.now() - ms; let buy = 0, sell = 0, n = 0, ofi = 0, abs = 0;
@@ -129,11 +150,11 @@ const get = async path => {
 export const fetchMinutes = async (from, limit = 1000) => (await get(`/fapi/v1/klines?symbol=${SYM}&interval=1m&startTime=${from}&limit=${limit}`)).map(k => parseK(k, Date.now()));
 
 export class LiveFeed {
-  constructor(m) { this.m = m; this.status = { market: 'łączę', book: 'łączę', oi: 'łączę' }; this.lastPoll = 0; this.offset = 0; }
+  constructor(m) { this.m = m; this.status = { market: 'łączę', book: 'łączę', oi: 'łączę', spot: 'łączę' }; this.lastPoll = 0; this.offset = 0; }
 
   async start() {
     await this.history();
-    this.openMarket(); this.openBook(); this.pollOI(); this.loadLiq(); setInterval(() => this.loadLiq(), 120000); setInterval(() => this.loadHourly(), 6 * 3600000);
+    this.openMarket(); this.openBook(); this.loadSpot(500); this.openSpot(); this.pollOI(); this.loadLiq(); setInterval(() => this.loadLiq(), 120000); setInterval(() => this.loadHourly(), 6 * 3600000);
     // Zapas na wypadek ciszy w strumieniu. Główny rytm nadają wiadomości WebSocket, bo timery w ukrytej karcie zwalniają.
     this.timer = setInterval(() => { this.backup(); this.heartbeat(); }, 2000);
   }
@@ -185,6 +206,18 @@ export class LiveFeed {
   onReconnect(key) {
     if (key === 'market') this.history().catch(() => {});
     if (key === 'book') this.syncBook();
+    if (key === 'spot') this.loadSpot(500);
+  }
+  // Spot jest dodatkiem: gdy nie odpowiada, test „Rynek spot" po prostu nie bierze udziału w ocenie.
+  async loadSpot(limit) {
+    this.spotAt = Date.now();
+    try {
+      const r = await fetch(`${SPOT}/api/v3/klines?symbol=${SYM}&interval=5m&limit=${limit}`, { cache: 'no-store' }); if (!r.ok) return;
+      for (const k of await r.json()) this.m.setSpot(k[0], +k[5], +k[9], +k[4], Math.min(k[6], Date.now() + this.offset));
+    } catch { /* spróbuje ponownie */ }
+  }
+  openSpot() {
+    this.socket(`${SPOT_WS}/stream?streams=${sym}@kline_5m`, 'spot', (_, d) => this.m.setSpot(d.k.t, +d.k.v, +d.k.V, +d.k.c, d.E));
   }
   openMarket() {
     const s = ['aggTrade', 'kline_5m', 'kline_1m', 'markPrice@1s', 'forceOrder'].map(x => `${sym}@${x}`).join('/');
@@ -234,6 +267,7 @@ export class LiveFeed {
   async backup() {
     const m = this.m, t = Date.now();
     if (this.synced && t - this.bookAt > 6000) this.synced = false;
+    if (this.status.spot !== 'na żywo' && t - this.spotAt > 6000) this.loadSpot(2);
     if (this.status.market !== 'na żywo' && !this.busyM) {
       this.busyM = true;
       try {
@@ -275,7 +309,8 @@ export class LiveFeed {
 /* Symulacja: 1 świeca 5 min trwa kilka sekund. Scenariusz: konsolidacja, fałszywe wybicie górą,
    powrót, prawdziwe wybicie i ruch do celu. Dane są wymyślone i ekran mówi to wprost. */
 export class SimFeed {
-  constructor(m, { barMs = 7000, seed = 11, dir = 1 } = {}) { this.m = m; this.barMs = barMs; this.dir = dir; this.s = seed; this.status = { market: 'symulacja', book: 'symulacja', oi: 'symulacja' }; }
+  constructor(m, { barMs = 7000, seed = 11, dir = 1 } = {}) { this.m = m; this.barMs = barMs; this.dir = dir; this.s = seed; this.status = { market: 'symulacja', book: 'symulacja', oi: 'symulacja', spot: 'symulacja' }; }
+  spot(k, at) { const v = k.v * 0.3; this.m.setSpot(k.t, v, v * (0.5 + (k.v ? k.tb / k.v - 0.5 : 0) * 0.8), k.c - 6, at); }
   rnd() { this.s = (this.s * 1664525 + 1013904223) % 4294967296; return this.s / 4294967296; }
   g() { return (this.rnd() + this.rnd() + this.rnd() + this.rnd() - 2) * 1.7; }
 
@@ -291,7 +326,7 @@ export class SimFeed {
       const v = (inRange ? 190 : 420) * (0.6 + this.rnd() * 0.8), t = t0 + i * BAR;
       const tb = v * clamp(0.5 + (p - o) / 900 + this.g() * 0.03 - (inRange ? 0.012 * this.dir : 0), 0.2, 0.8);
       const k = { t, o, h, l, c: p, v, tb, closed: true };
-      m.candles.push(k); oi += this.g() * 60 + (inRange ? 22 : 0); m.oiByBar.set(t, oi);
+      m.candles.push(k); this.spot(k, t + BAR); oi += this.g() * 60 + (inRange ? 22 : 0); m.oiByBar.set(t, oi);
       for (let j = 0; j < 5; j++) m.minutes.push({ t: t + j * 60000, o, h, l, c: p, v: v / 5, tb: tb / 5, closed: true });
     }
     this.p = p; this.oiv = oi; this.t = t0 + 300 * BAR; m.clock = this.t; m.price = p; m.lastTradeT = this.t;
@@ -312,7 +347,8 @@ export class SimFeed {
     const m = this.m, P = Math.round(this.p * 10) / 10; m.bids.clear(); m.asks.clear();
     for (let i = 1; i < 260; i++) {
       const w = (px, s) => (Math.abs(px - (this.mid + s * (this.half + 60))) < 8 ? 5 : 1) * (1 + i / 120) * (0.4 + this.rnd());
-      m.bids.set(+(P - i * 2.5).toFixed(1), w(P - i * 2.5, -1) * (1.25 + this.lean * 0.6)); m.asks.set(+(P + i * 2.5).toFixed(1), w(P + i * 2.5, 1) * (1.25 - this.lean * 0.6));
+      const o = 2; // spread 1 $
+      m.bids.set(+(P - i * 2.5 + o).toFixed(1), w(P - i * 2.5, -1) * (1.25 + this.lean * 0.6)); m.asks.set(+(P + i * 2.5 - o).toFixed(1), w(P + i * 2.5, 1) * (1.25 - this.lean * 0.6));
     }
     m.bookTop(this.t);
     const s = m.sec(this.t); s.ofi += this.lean * 6; s.ofiAbs += 14;
@@ -333,7 +369,7 @@ export class SimFeed {
     k.c = this.p; k.h = Math.max(k.h, this.p); k.l = Math.min(k.l, this.p);
     this.oiv += pl.oi * (next - this.t) / BAR; m.setOI(next, this.oiv); m.mark = this.p; m.index = this.p + 9;
     if (pl.liq && this.rnd() < 0.05) m.liq(next, this.p, 1 + this.rnd() * 3, this.dir < 0);
-    this.t = next; m.clock = next; this.book();
+    this.t = next; m.clock = next; this.spot(k, next); this.book();
     if (next >= barT + BAR) m.candle({ ...k, closed: true });
     if (now - (this.lt || 0) > 200) { this.lt = now; m.emit('tick'); }
   }

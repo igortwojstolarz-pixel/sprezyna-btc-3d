@@ -36,7 +36,7 @@ $('iPass').oninput = e => { bot.cfg.passScore = +e.target.value; bot.save(); syn
 $('iRisk').oninput = e => { bot.cfg.riskPct = +e.target.value; bot.save(); sync(); };
 $('bReset').onclick = () => {
   if (bot.pos) return alert('Najpierw poczekaj na zamknięcie otwartej pozycji.');
-  if (confirm('Wyzerować konto do 10 000 USDT i usunąć historię transakcji?')) { bot.equity = 10000; bot.trades = []; bot.save(); ui.render(); }
+  if (confirm('Wyzerować konto do 10 000 USDT i usunąć historię transakcji oraz odrzuconych wybić?')) { bot.equity = 10000; bot.trades = []; bot.shadows = []; bot.save(); ui.render(); }
 };
 
 async function boot() {
@@ -49,10 +49,7 @@ async function boot() {
     }
   }
   if (!sim) macro.start(() => ui.render()); else macro.error = 'W symulacji kalendarz i nagłówki są wyłączone.';
-  if (!server && bot.pos) for (let from = bot.pos.checked; bot.pos && from < Date.now();) {
-    const k = await fetchMinutes(from).catch(() => []); if (!k.length) break;
-    bot.replayPosition(k); from = k[k.length - 1].t + 60000; if (k.length < 1000) break;
-  }
+  if (!server && !sim) await bot.catchUp(fetchMinutes);
   if (server) await bot.start(); else bot.init();
   ui.render(); setInterval(() => { ui.render(); if ($('dlgJournal').open) journal.render(); }, 500);
   market.addEventListener('tick', () => { if (document.hidden) document.title = `${px(market.price)} · ${$('headline').textContent}`; });

@@ -1,6 +1,7 @@
 // Opisy i panele. Wszystko, co widać w 3D, ma tu swoje zdanie po polsku.
 import { BAR, CFG, delta } from './detector.js';
 import { STATES } from './bot.js';
+import { netR } from './shadow.js';
 import { num, px, usd, pct, btc, big, hm, hms, dur, plural, esc } from './format.js';
 
 const $ = id => document.getElementById(id);
@@ -29,6 +30,21 @@ export function oiReading(dp, doi) {
 
 export class UI {
   constructor(m, bot, macro, feed) { Object.assign(this, { m, bot, macro, feed }); }
+
+  // Zdanie o wybiciu, które bot odrzucił i jeszcze śledzi.
+  shadow() {
+    const s = (this.bot.shadows ?? []).filter(x => x.r == null).pop(); if (!s) return '';
+    const r = netR(s, this.m.price), v = `${r >= 0 ? '+' : '−'}${num(Math.abs(r), 2)} R`;
+    return s.kind === 'fake' ? ` Dla porównania: wejście w ostatnią pułapkę ${s.dir > 0 ? 'górą' : 'dołem'} dałoby na razie ${v}.` : ` Dla porównania: odrzucony ${s.dir > 0 ? 'long' : 'short'} miałby na razie ${v}.`;
+  }
+  // Czy ruch z ostatniej godziny ma poparcie na spocie, czy tylko na dźwigni.
+  spotNote() {
+    const { m } = this, c = m.candles.slice(-12); if (c.length < 12 || !c.every(k => m.spot.has(k.t))) return '';
+    const f = c.reduce((s, k) => s + delta(k), 0) / c.reduce((s, k) => s + k.v, 0), q = c.map(k => m.spot.get(k.t)), v = q.reduce((s, k) => s + k.v, 0), p = v ? q.reduce((s, k) => s + 2 * k.tb - k.v, 0) / v : 0;
+    if (Math.abs(f) < 0.03 && Math.abs(p) < 0.03) return ' Od godziny ani kontrakty, ani spot nie mają wyraźnej przewagi.';
+    if (f * p < 0 && Math.min(Math.abs(f), Math.abs(p)) >= 0.02) return f > 0 ? ' Od godziny kontrakty kupują, a spot sprzedaje, więc wzrosty opierają się na dźwigni.' : ' Od godziny kontrakty sprzedają, a spot kupuje, więc spadki opierają się na dźwigni.';
+    return p >= 0.03 ? ' Od godziny na spocie przeważa kupno.' : p <= -0.03 ? ' Od godziny na spocie przeważa sprzedaż.' : ' Od godziny spot jest neutralny.';
+  }
 
   story() {
     const { m, bot } = this, b = bot, p = m.price, r = b.range, now = m.now();
@@ -69,7 +85,7 @@ export class UI {
 
     const step = { SCAN: 0, RANGE: 1, BREAK: 2, POS: 3, COOL: 3 }[st];
     html('steps', ['Szukam', 'Konsolidacja', 'Test wybicia', 'Long lub short'].map((s, i) => `<li${i === step ? ' aria-current="step"' : ''}><span>${s}</span></li>`).join(''));
-    const [h, s] = this.story(); text('headline', h); text('story', s); document.title = `${px(m.price)} · ${STATES[st]}`;
+    const [h, s] = this.story(); text('headline', h); text('story', s + (bot.offline || st === 'BREAK' || st === 'POS' ? '' : this.shadow())); document.title = `${px(m.price)} · ${STATES[st]}`;
 
     this.breakout(); this.position(); this.range(); this.flow(); this.oi(c); this.liq(now); this.macroPanel(now); this.dock();
   }
@@ -94,13 +110,15 @@ export class UI {
       i.volVsPrior && ['Wolumen do okresu przed', `${num(i.volVsPrior * 100)}%`], ['Fałszywe wybicia', `${i.fakesUp} górą, ${i.fakesDown} dołem`]]);
   }
   flow() {
-    const { m } = this, a = m.flow(60000), f = m.flow(300000), im = m.imbalance(), w = m.walls(), cur = m.current, share = a.buy + a.sell ? a.buy / (a.buy + a.sell) : 0.5;
+    const { m } = this, a = m.flow(60000), f = m.flow(300000), im = m.imbalance(), w = m.walls(), cur = m.current, lq0 = m.liquidity(), sp = m.spotShare(cur.t), sb = m.spot.get(cur.t), share = a.buy + a.sell ? a.buy / (a.buy + a.sell) : 0.5;
     $('splitBuy').style.width = `${share * 100}%`;
     const strong = share > 0.6 ? 'Przez ostatnią minutę wyraźnie dominują kupujący po cenie rynkowej.' : share < 0.4 ? 'Przez ostatnią minutę wyraźnie dominują sprzedający po cenie rynkowej.' : 'Agresywne kupno i sprzedaż są teraz zbliżone.';
-    text('flowNote', strong);
+    text('flowNote', strong + this.spotNote());
     const lq = m.liqs.filter(l => m.now() - l.t < 3600000), sum = k => lq.filter(l => l.long === k).reduce((s, l) => s + l.usd, 0), last = m.big[m.big.length - 1];
     facts('flowFacts', [['Kupno w ostatniej minucie', `${num(a.buy, 1)} BTC (${num(share * 100)}%)`], ['Sprzedaż w ostatniej minucie', `${num(a.sell, 1)} BTC`], ['Delta bieżącej świecy', btc(delta(cur))], f.n > 0 && ['Delta z 5 minut', btc(f.delta)],
+      ['Spot, delta bieżącej świecy', sp == null ? 'brak danych' : `${btc(2 * sb.tb - sb.v)} (${pct(sp * 100)})`],
       ['Napływ zleceń (OFI, 1 min)', a.ofi == null ? 'zbieram' : pct(a.ofi * 100)], ['Arkusz do 0,25% od ceny', im ? `${num(im.bid)} kupno, ${num(im.ask)} sprzedaż` : 'synchronizuję'],
+      lq0 && ['Spread', `${num(lq0.spread * m.price, 1)} $`], lq0 && ['Zlecenia do 0,1% od ceny', `${num(lq0.depth)} BTC${lq0.ratio == null ? '' : ` (${num(lq0.ratio * 100)}% zwykłej ilości)`}`],
       w.bid && ['Ściana kupna', `${px(w.bid.price)} (${num(w.bid.qty)} BTC)`], w.ask && ['Ściana sprzedaży', `${px(w.ask.price)} (${num(w.ask.qty)} BTC)`],
       ['Ostatnia duża transakcja', last ? `${last.buy ? 'kupno' : 'sprzedaż'} ${big(last.usd)}, ${hm(last.t)}` : `czekam na ponad ${big(m.bigUsd)}`],
       ['Likwidacje odkąd patrzę (maks. 1 h)', lq.length ? `longi ${big(sum(true))}, shorty ${big(sum(false))}` : 'brak']]);
@@ -146,16 +164,19 @@ export const INFO = remote => `
 <p>Po każdej zamkniętej świecy sprawdza okna od 1 do 6 godzin i ocenia je siedmioma kryteriami: Choppiness Index, dotknięcia krawędzi, efektywność ruchu, nachylenie, ADX, kurczenie się zmienności i ścisk Bollingera. Potrzebuje 75 punktów na 100 i co najmniej dwóch dotknięć z każdej strony. Kliknij kryterium w panelu, żeby zobaczyć, co mierzy.</p>
 <p>W trakcie konsolidacji zbiera też to, czego nie widać na świecach: przy jakiej cenie przeszło najwięcej obrotu, kto agresywnie kupuje lub sprzedaje bez efektu (absorpcja), czy przybywa otwartych pozycji i ile było fałszywych wybić.</p>
 <h3>2. Sprawdza wybicie</h3>
-<p>Gdy cena wyjdzie poza krawędź o 0,15 ATR, rusza dziesięć testów. Najwięcej ważą open interest, zamknięcie świecy, wolumen i delta. Wyrok zapada dopiero na zamknięciu świecy 5 min. Powrót do zakresu oznacza fałszywe wybicie. Na potwierdzenie czeka najwyżej trzy świece.</p>
-<p>Wejście blokują: ważna publikacja z USA w ciągu 15 minut, brak świeżych danych albo zakres tak wąski, że prowizja zjada zysk.</p>
+<p>Gdy cena wyjdzie poza krawędź o 0,15 ATR, rusza jedenaście testów. Najwięcej ważą open interest, zamknięcie świecy, wolumen i delta. Jeden z testów sprawdza, czy ruch potwierdza rynek spot, czyli kupno prawdziwego BTC, a nie samych kontraktów. Wyrok zapada dopiero na zamknięciu świecy 5 min. Powrót do zakresu oznacza fałszywe wybicie. Na potwierdzenie czeka najwyżej trzy świece.</p>
+<p>Dwóch rzeczy wysoka ocena nie nadrobi. Order flow musi być po stronie wybicia: potrzebna jest przewaga w delcie świecy i co najmniej jedna trzecia punktów za deltę, CVD i OFI razem. Open interest musi rosnąć od chwili sprzed wybicia.</p>
+<p>Wejście blokują też: ważna publikacja z USA w ciągu 15 minut, spread powyżej 0,01% ceny, arkusz z mniej niż 35% zwykłej ilości zleceń, brak świeżych danych albo zakres tak wąski, że prowizja zjada zysk.</p>
+<h3>Co się dzieje z odrzuconymi</h3>
+<p>Każde odrzucone i fałszywe wybicie bot śledzi jeszcze przez 90 minut i zapisuje, jaki wynik by dało. To nie są transakcje i nie zmieniają konta. W journalu, w części „Odrzucone wybicia”, widać, które powody odmowy pomagają, a które kosztują zysk.</p>
 <h3>3. Krótki long lub short</h3>
 <p>Stop trafia w głąb zakresu, cel to co najmniej 2,2 ryzyka. Gdy zysk zrówna się z ryzykiem, stop przechodzi na zero. Pozycja kończy się też po 90 minutach albo gdy świeca zamknie się z powrotem w zakresie. Wynik uwzględnia prowizję 0,05% za wejście i tyle samo za wyjście, ale nie poślizg ceny.</p>
 <h3>Co jest czym w 3D</h3>
-<ul><li>Żółta szklana bryła to konsolidacja, żółte kryształki to dotknięcia krawędzi, szare bryły to wcześniejsze konsolidacje.</li><li>Kulki lecące do ceny to transakcje: zielone kupno z dołu, czerwona sprzedaż z góry. Im większa kulka, tym więcej pieniędzy.</li><li>Słupki po prawej to arkusz zleceń. Rzędy w głąb pokazują, jak wyglądał przez ostatnie 80 sekund.</li><li>Szare słupki na tylnej ścianie to obrót na poszczególnych cenach.</li><li>Pasy na podłodze to delta, CVD i open interest (fioletowoniebieski).</li><li>Różowa brama to ważna publikacja makro. Czarna rozeta to likwidacja.</li></ul>
+<ul><li>Żółta szklana bryła to konsolidacja, żółte kryształki to dotknięcia krawędzi, szare bryły to wcześniejsze konsolidacje.</li><li>Kulki lecące do ceny to transakcje: zielone kupno z dołu, czerwona sprzedaż z góry. Im większa kulka, tym więcej pieniędzy.</li><li>Słupki po prawej to arkusz zleceń. Rzędy w głąb pokazują, jak wyglądał przez ostatnie 80 sekund.</li><li>Szare słupki na tylnej ścianie to obrót na poszczególnych cenach.</li><li>Pasy na podłodze to delta, CVD kontraktów, CVD spotu (jaśniejszy) i open interest (fioletowoniebieski).</li><li>Półprzezroczyste pola z podpisem „Odrzucony” albo „Pułapka” pokazują, co stałoby się po wejściu, którego nie było: szare trwa, zielone dałoby zysk, czerwone stratę.</li><li>Różowa brama to ważna publikacja makro. Czarna rozeta to likwidacja.</li></ul>
 <h3>Likwidacje</h3>
 <p>Czarne belki po prawej od świec pokazują, przy jakich cenach skupiają się likwidacje: nad ceną shortów, pod ceną longów. Dłuższa belka to większe skupisko. To zawsze model, bo giełdy nie podają cen likwidacji cudzych pozycji. Mapa jest podglądem i nie wpływa na decyzje bota.</p>
 <h3>Czego nie wiadomo</h3>
-<p>Progi i wagi dobrałem na podstawie opisanych metod, ale nie sprawdziłem ich na historii, bo miało nie być backtestu. Nie ma więc dowodu, że ta strategia zarabia. Konto na papierze jest po to, żeby się przekonać.</p>
+<p>Progi i wagi pochodzą z opisanych metod i nie były sprawdzane na historii. Nie ma więc dowodu, że ta strategia zarabia. Konto na papierze i śledzenie odrzuconych wybić są po to, żeby się przekonać.</p>
 <p>${remote ? 'Strona tylko pokazuje stan bota i każdy widzi ten sam journal. Notatki przy transakcjach zapisują się wyłącznie w Twojej przeglądarce.' : 'Bot pracuje tylko wtedy, gdy karta jest otwarta. Otwartą pozycję po powrocie rozlicza według świec z czasu nieobecności.'}</p>
 <h3>Źródła metod</h3>
 <ul><li><a href="https://arxiv.org/abs/1011.6402" target="_blank" rel="noopener">Cont, Kukanov, Stoikov: The Price Impact of Order Book Events</a> (OFI, badane na akcjach)</li><li><a href="https://link.springer.com/doi/10.1007/s42521-019-00007-w" target="_blank" rel="noopener">Silantyev: Order flow analysis of cryptocurrency markets</a> (przepływ transakcji lepiej tłumaczy ruch niż sam arkusz)</li><li><a href="https://www.buildix.trade/blog/bitcoin-64k-66k-range-orderflow-read-july-2026" target="_blank" rel="noopener">Buildix: wybicie a open interest</a> (komentarz rynkowy, nie badanie)</li><li><a href="https://chartschool.stockcharts.com/table-of-contents/market-analysis/wyckoff-analysis-articles/wyckoff-stock-analysis" target="_blank" rel="noopener">StockCharts: metoda Wyckoffa</a></li></ul>`;

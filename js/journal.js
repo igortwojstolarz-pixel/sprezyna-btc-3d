@@ -1,5 +1,6 @@
 // Journal transakcji: statystyki, krzywa konta, szczegóły każdej transakcji, notatki, eksport CSV.
-import { num, px, usd, pct, hm, dur, esc } from './format.js';
+import { num, px, usd, pct, hm, dur, esc, plural } from './format.js';
+import { shadowStats, testPower, netR, WHY } from './shadow.js';
 
 const R = x => x == null || !Number.isFinite(x) ? 'brak' : `${x >= 0 ? '+' : '−'}${num(Math.abs(x), 2)} R`;
 const day = t => new Date(t).toLocaleDateString('pl-PL', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -12,11 +13,17 @@ export function journalStats(trades, equity) {
     pf: loss.length && sum(loss) < 0 ? sum(win) / -sum(loss) : null, avgWin: win.length ? sum(win) / win.length : 0, avgLoss: loss.length ? sum(loss) / loss.length : 0, dd, start, curve };
 }
 
+const f = (x, d = 2) => Number.isFinite(x) ? x.toFixed(d).replace('.', ',') : '';
+const s = v => { let t = String(v ?? ''); if (/^[=+\-@\t]/.test(t)) t = `'${t}`; return `"${t.replace(/"/g, '""')}"`; };
+const iso = t => new Date(t).toLocaleString('pl-PL');
+const names = x => x.kind === 'fake' ? ['Wróciła do zakresu'] : x.why.map(id => WHY[id] ?? id);
+export function shadowsCSV(list) {
+  const head = ['Kiedy', 'Rodzaj', 'Kierunek', 'Powód odmowy', 'Cena wejścia', 'Stop', 'Cel', 'Wynik R po prowizji', 'Jak by się skończyło', 'Najlepszy moment R (90 min)', 'Najgorszy moment R (90 min)', 'Ocena wybicia'];
+  return '\ufeff' + [head.map(s).join(';'), ...list.map(x => [s(iso(x.t)), s(x.kind === 'fake' ? 'Fałszywe wybicie' : 'Odrzucone'), x.dir > 0 ? 'Long' : 'Short', s(names(x).join(', ')), f(x.entry, 1), f(x.sl0, 1), f(x.tp, 1), f(x.r), s(x.reason ?? 'trwa'), f(x.best), f(x.worst), f(x.score, 0)].join(';'))].join('\r\n');
+}
+
 export function toCSV(trades) {
-  const f = (x, d = 2) => Number.isFinite(x) ? x.toFixed(d).replace('.', ',') : '';
-  const s = v => { let t = String(v ?? ''); if (/^[=+\-@\t]/.test(t)) t = `'${t}`; return `"${t.replace(/"/g, '""')}"`; };
   const head = ['Wejście', 'Wyjście', 'Kierunek', 'Cena wejścia', 'Cena wyjścia', 'Stop', 'Cel', 'Wielkość BTC', 'Wynik USDT', 'Wynik R', 'Prowizja USDT', 'Najlepszy moment R', 'Najgorszy moment R', 'Ocena wybicia', 'Powód wyjścia', 'Notatka'];
-  const iso = t => new Date(t).toLocaleString('pl-PL');
   return '\ufeff' + [head.map(s).join(';'), ...trades.map(t => [s(iso(t.t0)), s(iso(t.t1)), t.dir > 0 ? 'Long' : 'Short', f(t.entry, 1), f(t.exit, 1), f(t.sl0, 1), f(t.tp, 1), f(t.qty, 4), f(t.usd), f(t.r), f(t.fees), f(t.mfe), f(t.mae), f(t.score, 0), s(t.reason), s(t.note)].join(';'))].join('\r\n');
 }
 
@@ -49,25 +56,47 @@ function details(t) {
 
 export class Journal {
   constructor(root, bot, sim) {
-    Object.assign(this, { root, bot, sim, filter: 'all', open: new Set() });
+    Object.assign(this, { root, bot, sim, filter: 'all', tab: 'trades', open: new Set() });
     root.addEventListener('click', e => {
+      const tab = e.target.closest('[data-tab]'); if (tab) { this.tab = tab.dataset.tab; return this.render(true); }
       const f = e.target.closest('[data-f]'), r = e.target.closest('[data-t]');
       if (f) { this.filter = f.dataset.f; this.render(true); } else if (r) { const k = +r.dataset.t; this.open.has(k) ? this.open.delete(k) : this.open.add(k); this.render(true); } else if (e.target.closest('[data-csv]')) this.download();
     });
     root.addEventListener('input', e => { const k = e.target.dataset.note; if (!k) return; const t = bot.trades.find(x => x.t0 === +k); if (t) { t.note = e.target.value.slice(0, 2000); bot.save(); } });
   }
   download() {
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([toCSV(this.bot.trades)], { type: 'text/csv;charset=utf-8' }));
-    a.download = `${this.sim ? 'symulacja' : 'journal'}-btc.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    const g = this.tab === 'shadows', a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([g ? shadowsCSV(this.bot.shadows) : toCSV(this.bot.trades)], { type: 'text/csv;charset=utf-8' }));
+    a.download = `${this.sim ? 'symulacja' : g ? 'odrzucone' : 'journal'}-btc.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
   // Przerysowuje tylko przy zmianie listy, żeby nie zgubić pisanej notatki.
+  tabs() {
+    const n = this.bot.shadows?.length ?? 0;
+    return `<div class="jtabs" role="group" aria-label="Część journala">${[['trades', `Transakcje (${this.bot.trades.length})`], ['shadows', `Odrzucone wybicia (${n})`]].map(([k, t]) => `<button data-tab="${k}" aria-pressed="${k === this.tab}">${t}</button>`).join('')}</div>`;
+  }
+  // Co stało się po wybiciach, w które bot nie wszedł.
+  shadows() {
+    const { bot } = this, all = bot.shadows ?? [], S = shadowStats(all), sim = this.sim ? '<p class="simnote">To wpisy z symulacji. Znikną po zamknięciu strony.</p>' : '';
+    const head = `<h2>Journal: odrzucone wybicia</h2>${this.tabs()}${sim}<p>Bot śledzi każde wybicie, w które nie wszedł, i liczy, jaki wynik by dało. Minus oznacza, że odmowa oszczędziła stratę. To nie są transakcje i nie zmieniają konta.</p>`;
+    if (bot.old) return `${head}<p class="note">Bot na serwerze ma jeszcze starszą wersję, bez tej funkcji. Zacznie zbierać dane po aktualizacji serwera.</p>`;
+    if (!all.length) return `${head}<p class="note">Jeszcze nic tu nie ma. Pierwszy wpis pojawi się po pierwszym odrzuconym albo fałszywym wybiciu.</p>`;
+    const cls = x => x > 0 ? 'pos' : 'neg', avg = g => g.n ? R(g.avg) : 'brak', done = g => g.n ? `${plural(g.n - g.wins, 'słuszna odmowa', 'słuszne odmowy', 'słusznych odmów')} z ${g.n}` : 'czekam na wyniki', stat = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
+    const T = bot.trades, tr = T.length ? R(T.reduce((a, t) => a + t.r, 0) / T.length) : 'brak transakcji', total = S.reject.n + T.length;
+    const why = S.why.length ? `<h3>Które powody odmowy pomagają</h3><div class="tablewrap"><table><tr><th>Powód</th><th class="r">Ile razy</th><th class="r">Bez odmowy średnio</th><th class="r">Słuszne odmowy</th></tr>${S.why.map(w => `<tr><td>${w.name}</td><td class="r">${w.n}</td><td class="r ${cls(w.avg)}">${R(w.avg)}</td><td class="r">${w.n - w.wins} z ${w.n}</td></tr>`).join('')}</table></div>` : '';
+    const P = testPower(T, all).filter(p => p.pass.n + p.fail.n).sort((a, b) => (b.pass.n && b.fail.n ? b.pass.avg - b.fail.avg : -99) - (a.pass.n && a.fail.n ? a.pass.avg - a.fail.avg : -99));
+    const power = P.length ? `<h3>Które testy odróżniają dobre wybicia od złych</h3><p class="note">Transakcje i odmowy razem. Test działa, gdy zaliczone wybicia mają wyraźnie lepszy średni wynik niż niezaliczone.</p><div class="tablewrap"><table><tr><th>Test</th><th class="r">Zaliczony</th><th class="r">Niezaliczony</th><th class="r">Różnica</th></tr>${P.map(p => `<tr><td>${esc(p.name)}</td><td class="r">${avg(p.pass)} (${p.pass.n})</td><td class="r">${avg(p.fail)} (${p.fail.n})</td><td class="r">${p.pass.n && p.fail.n ? R(p.pass.avg - p.fail.avg) : 'za mało'}</td></tr>`).join('')}</table></div>` : '';
+    return `${head}<dl class="jstats">${stat('Odrzucone, średnio', avg(S.reject))}${stat('Odrzucone', done(S.reject))}${stat('Fałszywe, średnio', avg(S.fake))}${stat('Fałszywe', done(S.fake))}${stat('Prawdziwe transakcje, średnio', tr)}${stat('Jeszcze śledzone', S.open)}</dl>
+      ${total < 100 ? `<p class="note">Masz ${plural(total, 'oceniony przypadek', 'ocenione przypadki', 'ocenionych przypadków')}. Poniżej około 100 te różnice są jeszcze głównie przypadkiem.</p>` : ''}${why}${power}
+      <div class="jbar"><h3>Wszystkie wpisy</h3><button data-csv>Pobierz CSV</button></div>
+      <div class="jlist">${[...all].reverse().slice(0, 100).map(x => { const r = x.r ?? netR(x, bot.m.price); return `<article class="jrow"><span>${day(x.t)}, ${hm(x.t)}</span><b>${x.dir > 0 ? 'Long' : 'Short'}</b><span>${px(x.entry)} → ${x.exit == null ? 'trwa' : px(x.exit)}</span><span class="why1">${esc(names(x).join(', '))}${x.reason ? `. Wyjście: ${esc(x.reason)}` : ''}</span><b class="${x.r == null ? '' : cls(r)}">${R(r)}</b><span>${x.r == null ? 'na razie' : r > 0 ? 'szkoda' : 'słusznie'}</span></article>`; }).join('')}</div>`;
+  }
   render(force) {
-    const { bot } = this, all = bot.trades, key = `${all.length}|${all[all.length - 1]?.t1}|${bot.equity}`;
+    const { bot } = this, all = bot.trades, g = this.tab === 'shadows', sh = bot.shadows ?? [], key = `${this.tab}|${all.length}|${all[all.length - 1]?.t1}|${bot.equity}|${sh.length}${g ? `|${sh.filter(x => x.r != null).length}|${bot.old}` : ''}`;
     if (!force && key === this.key) return; this.key = key;
-    if (!all.length) { this.root.innerHTML = `<h2>Journal transakcji</h2><p>Jeszcze nie ma zamkniętych transakcji. Po każdej zapisze się tu wykres, powód wejścia i wyjścia, wynik, stan rynku i miejsce na Twoją notatkę.</p>${this.sim ? '<p>W symulacji pierwsza pojawi się po około dwóch minutach.</p>' : '<p>Żeby zobaczyć przykładowy wpis, włącz <a href="?symulacja">symulację</a> i poczekaj około dwóch minut.</p>'}`; return; }
+    if (g) { this.root.innerHTML = this.shadows(); return; }
+    if (!all.length) { this.root.innerHTML = `<h2>Journal transakcji</h2>${this.tabs()}<p>Jeszcze nie ma zamkniętych transakcji. Po każdej zapisze się tu wykres, powód wejścia i wyjścia, wynik, stan rynku i miejsce na Twoją notatkę.</p>${this.sim ? '<p>W symulacji pierwsza pojawi się po około dwóch minutach.</p>' : '<p>Żeby zobaczyć przykładowy wpis, włącz <a href="?symulacja">symulację</a> i poczekaj około dwóch minut.</p>'}`; return; }
     const s = journalStats(all, bot.equity), F = { all: ['Wszystkie', () => true], win: ['Zyskowne', t => t.usd > 0], loss: ['Stratne', t => t.usd <= 0], long: ['Longi', t => t.dir > 0], short: ['Shorty', t => t.dir < 0] };
     const list = all.filter(F[this.filter][1]).reverse(), stat = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
-    this.root.innerHTML = `<h2>Journal transakcji</h2>${this.sim ? '<p class="simnote">To wpisy z symulacji. Znikną po zamknięciu strony i nie mieszają się z prawdziwym journalem.</p>' : ''}
+    this.root.innerHTML = `<h2>Journal transakcji</h2>${this.tabs()}${this.sim ? '<p class="simnote">To wpisy z symulacji. Znikną po zamknięciu strony i nie mieszają się z prawdziwym journalem.</p>' : ''}
       <dl class="jstats">${stat('Wynik', usd(s.total))}${stat('Na plus', `${s.wins} z ${s.n} (${num(s.winRate)}%)`)}${stat('Średnio na transakcję', R(s.avgR))}${stat('Zyski do strat', s.pf == null ? 'brak strat' : num(s.pf, 2))}${stat('Średni zysk', s.wins ? usd(s.avgWin) : 'brak')}${stat('Średnia strata', s.n - s.wins ? usd(s.avgLoss) : 'brak')}${stat('Największe obsunięcie', `${num(s.dd, 2)}%`)}</dl>
       <figure class="eq"><figcaption>Stan konta: ${num(s.start, 2)} → ${num(bot.equity, 2)} USDT</figcaption>${equitySVG(s.curve)}</figure>
       ${s.n < 30 ? `<p class="note">Przy ${s.n} z minimum około 30 transakcji te liczby są jeszcze głównie przypadkiem.</p>` : ''}

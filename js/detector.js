@@ -18,6 +18,9 @@ export const CFG = {
   fee: 0.0005,          // taker 0,05% na stronę
   riskPct: 0.5,         // % konta na pozycję
   maxLeverage: 5,
+  minFlow: 1 / 3,       // tyle punktów za order flow trzeba mieć, żeby wejść
+  maxSpread: 0.0001,    // 0,01% ceny, zwykle jest ok. 50 razy węziej
+  minDepth: 0.35,       // głębokość arkusza względem mediany z ostatniej godziny
   macroBefore: 15 * 60000,
   macroAfter: 15 * 60000,
 };
@@ -210,7 +213,7 @@ export function dossier(range, c, minutes, oiByBar, fakes) {
     fakesUp: up, fakesDown: down, signs, lean: signs.reduce((s, x) => s + x.dir, 0) };
 }
 
-/* ctx: { dir, edge, atr, candle, elapsed (0..1), avgVol, cvdNow, cvdLo, cvdHi, oiPct, imbalance, ofi, liqShare, price }
+/* ctx: { dir, edge, atr, candle, elapsed (0..1), avgVol, cvdNow, cvdLo, cvdHi, oiPct, imbalance, ofi, liqShare, spot, price }
    Brak danych = null i test nie bierze udziału w ocenie. */
 export function breakoutTests(x) {
   const k = x.candle, rng = k.h - k.l || 1e-9, d = x.dir;
@@ -220,6 +223,7 @@ export function breakoutTests(x) {
   const dp = k.v ? d * delta(k) / k.v : 0;
   const span = x.cvdHi - x.cvdLo || 1e-9;
   const cv = d > 0 ? (x.cvdNow - x.cvdLo) / span : (x.cvdHi - x.cvdNow) / span;
+  const sp = x.spot == null ? null : d * x.spot;
   const pc = (v, dig = 0) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(dig).replace('.', ',')}%`;
   const side = d > 0 ? 'kupujących' : 'sprzedających';
   const T = (id, name, w, s, value, why) => ({ id, name, w, s, value, why });
@@ -234,6 +238,8 @@ export function breakoutTests(x) {
       `Przewaga agresywnych ${side} w tej świecy (zlecenia market po obu stronach).`),
     T('cvd', 'CVD potwierdza', 10, lin(cv, 0.6, 1), cv >= 1 ? 'nowe ekstremum' : `${(clamp(cv) * 100).toFixed(0)}% zakresu`,
       'Skumulowana delta powinna wyjść poza swój zakres razem z ceną. Gdy nie wychodzi, mamy dywergencję.'),
+    T('spot', 'Rynek spot', 10, sp == null ? null : lin(sp, 0, 0.2), sp == null ? 'brak danych' : pc(sp * 100),
+      `Przewaga agresywnych ${side} w tej samej świecy na rynku spot. Gdy spot nie potwierdza, ruch opiera się na dźwigni.`),
     T('body', 'Jakość świecy', 8, lin(pos, 0.5, 0.85), `${(pos * 100).toFixed(0)}% zasięgu`,
       'Zamknięcie blisko ekstremum. Długi knot w stronę wybicia to odrzucenie.'),
     T('ofi', 'Napływ zleceń (OFI)', 7, x.ofi == null ? null : lin(d * x.ofi, -0.02, 0.1), x.ofi == null ? 'brak danych' : pc(d * x.ofi * 100),
@@ -246,7 +252,13 @@ export function breakoutTests(x) {
       'Ruch napędzany likwidacjami gaśnie, gdy skończą się pozycje do zlikwidowania.'),
   ];
   const have = tests.filter(t => t.s != null), W = have.reduce((s, t) => s + t.w, 0);
-  return { tests, coverage: W, score: W ? have.reduce((s, t) => s + t.w * t.s, 0) / W * 100 : 0, over };
+  // Warunki, których wysoka ocena reszty nie może nadrobić.
+  const against = [], fl = have.filter(t => ['delta', 'cvd', 'ofi'].includes(t.id)), fw = fl.reduce((s, t) => s + t.w, 0), flow = fw ? fl.reduce((s, t) => s + t.w * t.s, 0) / fw : 0;
+  if (dp <= 0) against.push({ id: 'flow', text: `order flow przeczy wybiciu: w tej świecy nie ma przewagi agresywnych ${side}` });
+  else if (flow < CFG.minFlow) against.push({ id: 'flow', text: `order flow jest za słaby: ${Math.round(flow * 100)}% punktów na wymagane ${Math.round(CFG.minFlow * 100)}%` });
+  if (x.oiPct == null) against.push({ id: 'oi', text: 'nie wiadomo, czy open interest rośnie' });
+  else if (x.oiPct <= 0) against.push({ id: 'oi', text: `open interest nie rośnie (${pc(x.oiPct, 2)})` });
+  return { tests, against, flow, coverage: W / tests.reduce((s, t) => s + t.w, 0) * 100, score: W ? have.reduce((s, t) => s + t.w * t.s, 0) / W * 100 : 0, over };
 }
 
 export function tradePlan(dir, entry, range, atr, equity, cfg = CFG) {

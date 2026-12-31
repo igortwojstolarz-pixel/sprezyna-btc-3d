@@ -1,6 +1,7 @@
 // Automat stanów bota i konto na papierze. Nigdy nie wysyła zleceń na giełdę.
 import { BAR, CFG, indicators, detectRange, pastRanges, dossier, breakoutTests, tradePlan, delta, mean } from './detector.js';
-import { usd, px, pct, num } from './format.js';
+import { openShadow, stepShadow, barShadow } from './shadow.js';
+import { usd, px, pct, num, dur } from './format.js';
 
 export const STATES = { SCAN: 'Szukam konsolidacji', RANGE: 'Konsolidacja', BREAK: 'Sprawdzam wybicie', POS: 'Pozycja', COOL: 'Przerwa po transakcji' };
 
@@ -11,11 +12,11 @@ export class Bot extends EventTarget {
     this.state = 'SCAN'; this.range = null; this.nearest = null; this.past = []; this.fakes = []; this.brk = null; this.minT = 0; this.coolUntil = 0;
     this.log = []; this.cfg = { ...CFG }; this.away = 'karta była zamknięta';
     const s = store.load();
-    this.equity = s.equity ?? 10000; this.trades = s.trades ?? []; this.pos = s.pos ?? null;
+    this.equity = s.equity ?? 10000; this.trades = s.trades ?? []; this.shadows = s.shadows ?? []; this.pos = s.pos ?? null;
     if (s.passScore) this.cfg.passScore = s.passScore;
     if (s.riskPct) this.cfg.riskPct = s.riskPct;
   }
-  save() { this.store.save({ equity: this.equity, trades: this.trades.slice(-500), pos: this.pos, passScore: this.cfg.passScore, riskPct: this.cfg.riskPct }); }
+  save() { this.store.save({ equity: this.equity, trades: this.trades.slice(-500), shadows: this.shadows.slice(-400), pos: this.pos, passScore: this.cfg.passScore, riskPct: this.cfg.riskPct }); }
   say(kind, text) {
     this.log.unshift({ t: this.m.now(), kind, text }); if (this.log.length > 120) this.log.pop();
     this.dispatchEvent(new CustomEvent('log', { detail: { kind, text } }));
@@ -44,6 +45,27 @@ export class Bot extends EventTarget {
     }
   }
 
+  // Przerwa w pracy: pozycję i duchy rozlicza według świec 1 min z tego czasu.
+  async catchUp(fetchMinutes) {
+    const open = this.shadows.filter(s => !s.done), since = [...(this.pos ? [this.pos] : []), ...open].map(x => x.checked); if (!since.length) return;
+    for (let from = Math.min(...since); from < Date.now();) {
+      const k = await fetchMinutes(from).catch(() => []); if (!k.length) break;
+      this.replayPosition(k);
+      for (const s of open) for (const x of k) if (x.t >= s.checked && stepShadow(s, x)) this.told(s);
+      from = k[k.length - 1].t + 60000; if (k.length < 1000) break;
+    }
+    this.save();
+  }
+  // Duchy: wybicia, w które bot nie wszedł, śledzone jeszcze przez 90 minut.
+  follow(k) { for (const s of this.shadows) if (stepShadow(s, k)) this.told(s); }
+  told(s) {
+    const r = `${s.r >= 0 ? '+' : '−'}${num(Math.abs(s.r), 2)} R`, ago = dur(s.t1 - s.t);
+    this.say('ghost', s.kind === 'fake' ? `Pułapka ${s.dir > 0 ? 'górą' : 'dołem'}: wejście bez czekania dałoby ${r} po ${ago} (${s.reason}).`
+      : `Odrzucony ${s.dir > 0 ? 'long' : 'short'} dałby ${r} po ${ago} (${s.reason}). ${s.r > 0 ? 'Odmowa kosztowała zysk.' : 'Odmowa się opłaciła.'}`);
+    this.save();
+  }
+  haunt(s) { this.shadows.push(s); if (this.shadows.length > 400) this.shadows.shift(); s.r == null ? this.save() : this.told(s); }
+
   health() {
     const m = this.m, now = m.now(), bad = [];
     if (now - m.lastTradeT > 15000) bad.push('transakcje');
@@ -64,6 +86,7 @@ export class Bot extends EventTarget {
   onClose({ late }) {
     const c = this.m.closed; this.ind = indicators(c);
     const k = c[c.length - 1];
+    for (const s of this.shadows) if (k.t + BAR > s.t && barShadow(s, k)) this.told(s);
     if (this.state === 'SCAN') this.scan();
     else if (this.state === 'RANGE') this.followRange(c);
     else if (this.state === 'BREAK') this.judge(k, late);
@@ -88,17 +111,18 @@ export class Bot extends EventTarget {
 
   tick() {
     const m = this.m, p = m.price; if (!p || !this.ind) return;
-    const atr = this.ind.atr[this.ind.atr.length - 1];
+    const atr = this.ind.atr[this.ind.atr.length - 1], now = { t: m.now(), h: p, l: p, c: p };
+    this.follow(now);
     if (this.state === 'RANGE') {
       const buf = CFG.breakBuffer * atr, r = this.range, dir = p > r.top + buf ? 1 : p < r.bottom - buf ? -1 : 0;
       if (dir) {
         const last = m.closed[m.closed.length - 1];
         this.brk = { dir, t: m.now(), bars: 0, atr, edge: dir > 0 ? r.top : r.bottom, oi0: m.oiByBar.get(last.t) ?? null, ext: p, result: null };
-        this.set('BREAK'); this.evaluate(m.current);
+        this.set('BREAK'); this.evaluate(m.current); this.brk.early = openShadow('fake', this.brk.plan, m.now(), { why: [], edge: this.brk.edge });
         this.say('break', `Cena wyszła ${dir > 0 ? 'górą' : 'dołem'} z zakresu przy ${px(p)}. Sprawdzam, czy to nie pułapka.`);
       }
     } else if (this.state === 'BREAK') {
-      const b = this.brk; b.ext = b.dir > 0 ? Math.max(b.ext, p) : Math.min(b.ext, p);
+      const b = this.brk; b.ext = b.dir > 0 ? Math.max(b.ext, p) : Math.min(b.ext, p); stepShadow(b.early, now);
       this.evaluate(m.current);
     } else if (this.state === 'POS') this.manage(p);
   }
@@ -111,14 +135,18 @@ export class Bot extends EventTarget {
     const vol = after.reduce((s, x) => s + x.v, 0), lq = m.liqs.filter(l => l.t >= b.t - BAR).reduce((s, l) => s + l.qty, 0);
     const elapsed = candle.closed ? 1 : (m.now() - candle.t) / BAR;
     b.result = breakoutTests({ dir: b.dir, edge: b.edge, atr: b.atr, candle, elapsed, avgVol: mean(box.map(x => x.v)), cvdNow, cvdLo: this.info.cvdLo, cvdHi: this.info.cvdHi,
-      oiPct: b.oi0 && m.oi ? (m.oi / b.oi0 - 1) * 100 : null, imbalance: im ? im.value : null, ofi: f.ofi, liqShare: vol ? lq / vol : null, price: m.price });
+      oiPct: b.oi0 && m.oi ? (m.oi / b.oi0 - 1) * 100 : null, imbalance: im ? im.value : null, ofi: f.ofi, liqShare: vol ? lq / vol : null, spot: m.spotShare(candle.t), price: m.price });
     const entry = m.best ? (b.dir > 0 ? m.best.a : m.best.b) : m.price;
     b.plan = tradePlan(b.dir, entry, r, b.atr, this.equity, this.cfg);
-    b.vetos = [];
-    const bad = this.health(); if (bad.length) b.vetos.push(`brak świeżych danych: ${bad.join(', ')}`);
-    if (b.result.coverage < 75) b.vetos.push('za mało danych, żeby ocenić wybicie');
-    const ev = this.macro.blocking(m.now()); if (ev) b.vetos.push(`publikacja makro w pobliżu: ${ev.title}`);
-    if (b.plan.netRR < CFG.minNetRR) b.vetos.push(`prowizja zjada zysk: po kosztach ${b.plan.netRR.toFixed(2).replace('.', ',')} zysku na 1 ryzyka`);
+    b.vetos = []; b.why = []; const no = (id, t) => { b.vetos.push(t); b.why.push(id); };
+    const bad = this.health(); if (bad.length) no('data', `brak świeżych danych: ${bad.join(', ')}`);
+    if (b.result.coverage < 75) no('data', 'za mało danych, żeby ocenić wybicie');
+    const ev = this.macro.blocking(m.now()); if (ev) no('macro', `publikacja makro w pobliżu: ${ev.title}`);
+    for (const x of b.result.against) no(x.id, x.text);
+    const lq2 = m.liquidity();
+    if (lq2?.spread > CFG.maxSpread) no('liq', `spread jest za szeroki: ${num(lq2.spread * m.price, 1)} $`);
+    if (lq2?.ratio != null && lq2.ratio < CFG.minDepth) no('liq', `arkusz jest pusty: ${num(lq2.ratio * 100)}% zwykłej głębokości`);
+    if (b.plan.netRR < CFG.minNetRR) no('fee', `prowizja zjada zysk: po kosztach ${b.plan.netRR.toFixed(2).replace('.', ',')} zysku na 1 ryzyka`);
     return b;
   }
 
@@ -127,7 +155,7 @@ export class Bot extends EventTarget {
     const b = this.brk, side = b.dir > 0 ? 'górą' : 'dołem'; b.bars++;
     this.evaluate(k);
     if (b.dir * (k.c - b.edge) <= 0) {
-      this.fakes.push({ dir: b.dir, t: k.t, price: b.ext });
+      this.fakes.push({ dir: b.dir, t: k.t, price: b.ext }); this.haunt({ ...b.early, bar: k.t });
       this.say('fake', `Fałszywe wybicie ${side}. Świeca zamknęła się z powrotem w zakresie (${px(k.c)}), bez transakcji.`);
       this.dispatchEvent(new CustomEvent('fake', { detail: b }));
       this.brk = null; this.range.t1 = k.t; this.refresh(); this.set('RANGE'); return;
@@ -135,8 +163,10 @@ export class Bot extends EventTarget {
     const s = b.result.score, okClose = b.result.over >= CFG.breakBuffer;
     if (late) this.say('info', 'Była przerwa w danych na zamknięciu świecy, więc tej świecy nie oceniam.');
     else if (s >= this.cfg.passScore && okClose && !b.vetos.length) return this.enter();
-    if (b.bars >= CFG.maxWaitBars || b.vetos.some(v => v.startsWith('prowizja'))) {
-      this.say('reject', `Odpuszczam wybicie ${side}: ${b.vetos[0] ?? `ocena ${s.toFixed(0)} na wymagane ${this.cfg.passScore}`}.`);
+    if (b.bars >= CFG.maxWaitBars || b.why.includes('fee')) {
+      const low = s < this.cfg.passScore, why = [...new Set([...b.why, low && 'score', !okClose && 'close', late && 'data'].filter(Boolean))];
+      this.say('reject', `Odpuszczam wybicie ${side}: ${b.vetos[0] ?? (low ? `ocena ${s.toFixed(0)} na wymagane ${this.cfg.passScore}` : late ? 'przerwa w danych' : 'świeca zamknęła się za blisko krawędzi')}. Sprawdzę, co by z tego było.`);
+      this.haunt(openShadow('reject', b.plan, this.m.now(), { why, edge: b.edge, bar: k.t, score: Math.round(s), tests: b.result.tests.map(({ name, s }) => ({ name, s: s == null ? null : Math.round(s * 100) / 100 })) }));
       this.past.push({ ...this.range, exit: b.dir }); this.minT = k.t; this.brk = null; this.range = null; this.set('SCAN');
     } else if (!late) this.say('wait', `Świeca zamknięta poza zakresem, ocena ${s.toFixed(0)}/${this.cfg.passScore}${b.vetos.length ? `, blokada: ${b.vetos[0]}` : ''}. Czekam na następną.`);
   }
@@ -153,6 +183,7 @@ export class Bot extends EventTarget {
     const m = this.m, c = m.closed, h = c[c.length - 12], oi = h && m.oiByBar.get(h.t), f = m.flow(300000), L = m.liqMap, e = this.macro.next?.(m.now()), out = [];
     if (oi && m.oi) out.push(['Open interest, 1 h', pct((m.oi / oi - 1) * 100, 2)]);
     out.push(['Delta, 5 min', `${f.delta >= 0 ? '+' : '−'}${num(Math.abs(f.delta))} BTC`]);
+    const sp = m.spotShare(m.current.t); if (sp != null) out.push(['Rynek spot, delta świecy', pct(sp * 100)]);
     if (m.funding != null) out.push(['Funding', pct(m.funding * 100, 4)]);
     if (L?.up[0]) out.push(['Likwidacje shortów', `${px(L.up[0].price)} (${pct(L.up[0].dist * 100)})`]);
     if (L?.down[0]) out.push(['Likwidacje longów', `${px(L.down[0].price)} (${pct(L.down[0].dist * 100)})`]);

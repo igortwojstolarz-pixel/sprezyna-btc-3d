@@ -3,11 +3,12 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { BAR, CFG, delta, clamp, volumeProfile } from './detector.js';
+import { netR } from './shadow.js';
 import { px, big, btc, num, hm, pct } from './format.js';
 
-export const COL = { buy: '#0a7f78', sell: '#d8492b', range: '#e8a800', oi: '#4b4fc4', cvd: '#2b3a4a', macro: '#a1368a', ink: '#14212e', fog: '#d9e1e8', floor: '#cbd5de', mute: '#8b9aa8' };
+export const COL = { buy: '#0a7f78', sell: '#d8492b', range: '#e8a800', oi: '#4b4fc4', cvd: '#2b3a4a', spot: '#7d92a6', macro: '#a1368a', ink: '#14212e', fog: '#d9e1e8', floor: '#cbd5de', mute: '#8b9aa8' };
 const BARS = 84, H = 27, FLOOR = -19, BOOK_X = 20, BINS = 46, SLICES = 20, FOV = 32;
-const Z = { delta: 6, cvd: 11, oi: 16, wall: -7 };
+const Z = { delta: 5, cvd: 9, spot: 13, oi: 17, wall: -7 };
 const col = c => new THREE.Color(c);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -38,9 +39,10 @@ export class Scene {
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); mesh.setColorAt(0, col('#fff')); mesh.frustumCulled = false; mesh.count = 0;
       mesh.castShadow = !opt.transparent; mesh.receiveShadow = !opt.transparent; s.add(mesh); return mesh;
     };
-    this.bodies = inst(BARS + 2); this.wicks = inst(BARS + 2); this.deltas = inst(BARS + 2); this.cvd = inst(BARS + 2); this.oi = inst(BARS + 2);
+    this.bodies = inst(BARS + 2); this.wicks = inst(BARS + 2); this.deltas = inst(BARS + 2); this.cvd = inst(BARS + 2); this.oi = inst(BARS + 2); this.spot = inst(BARS + 2);
     this.prof = inst(60); this.prof.castShadow = false; this.book = inst(BINS * SLICES * 2); this.book.castShadow = false;
     this.ghost = inst(10, { transparent: true, opacity: 0.1, depthWrite: false });
+    this.shades = inst(6, { transparent: true, opacity: 0.42, depthWrite: false });
     this.parts = inst(420, {}, new THREE.SphereGeometry(0.5, 12, 8)); this.parts.receiveShadow = false;
     this.bursts = inst(120, {}, new THREE.OctahedronGeometry(0.6)); this.touch = inst(80, {}, new THREE.OctahedronGeometry(0.42));
     this.orbs = inst(12, {}, new THREE.SphereGeometry(0.5, 20, 14)); this.liqs = inst(160); this.liqs.castShadow = false; this.gates = inst(8, { transparent: true, opacity: 0.3, depthWrite: false });
@@ -135,7 +137,7 @@ export class Scene {
 
     this.drawCandles(vis); this.drawLanes(vis); this.drawGrid(vis);
     if (this.tick % 20 === 1) this.wallProfile(vis);
-    this.drawRange(rg); this.drawBook(now); this.drawTests(); this.drawPosition(pos); this.drawLiq(L); this.drawMacro();
+    this.drawRange(rg); this.drawBook(now); this.drawTests(); this.drawPosition(pos); this.drawShadows(); this.drawLiq(L); this.drawMacro();
     this.flushTrades(now); this.drawParticles(now);
     this.bar(this.now, -0.2, BOOK_X - 0.6, this.y(m.price), 0, 0.14);
     this.label('px', px(m.price), BOOK_X - 0.4, this.y(m.price), 0.4, 'price');
@@ -164,6 +166,8 @@ export class Scene {
     vis.forEach((c, i) => { const h = ds[i] / md * 2.5; this.put(this.deltas, i, this.x(c.t), mid + h / 2, Z.delta, 0.7, Math.max(Math.abs(h), 0.04), 0.8, ds[i] >= 0 ? COL.buy : COL.sell); });
     this.done(this.deltas, vis.length);
     let s = 0; const cv = ds.map(d => s += d); this.curtain(this.cvd, vis, cv, Z.cvd, COL.cvd);
+    let q = 0, any = 0; const sp = vis.map(c => { const k = this.m.spot.get(c.t); if (!k) return null; any++; return q += 2 * k.tb - k.v; }); this.curtain(this.spot, vis, sp, Z.spot, COL.spot);
+    if (any > 1) { this.label('ls', 'Spot', x0 - 1.5, FLOOR + 1.6, Z.spot, 'lane'); this.label('vs', btc(q), 1.6, FLOOR + 1.6, Z.spot, 'val'); }
     let last = null; const oi = vis.map((c, i) => { const v = i === vis.length - 1 ? this.m.oi : this.m.oiByBar.get(c.t); return last = v ?? last; });
     this.curtain(this.oi, vis, oi, Z.oi, COL.oi);
     const n = vis.length - 1, xl = x0 - 1.5;
@@ -185,7 +189,7 @@ export class Scene {
       this.bar(this.grid[i], x0, BOOK_X + 11, this.y(v), Z.wall - 0.6, 0.06); this.label(`g${i}`, px(v), x0 - 5, this.y(v), 0, 'axis');
     }
     for (; i < 8; i++) this.grid[i].visible = false;
-    const every = 12; for (const c of vis) { const n = Math.round(c.t / BAR); if (n % every === 0) this.label(`t${(n / every) % 16}`, hm(c.t), this.x(c.t), FLOOR, 19, 'axis'); }
+    const every = 12; for (const c of vis) { const n = Math.round(c.t / BAR); if (n % every === 0) this.label(`t${(n / every) % 16}`, hm(c.t), this.x(c.t), FLOOR, 20, 'axis'); }
   }
 
   wallProfile(vis) {
@@ -212,7 +216,7 @@ export class Scene {
     for (const t of rg.touchTop) this.put(this.touch, i++, this.x(t), T + 0.5, 1.6, 1, 1, 1, COL.range);
     for (const t of rg.touchBottom) this.put(this.touch, i++, this.x(t), B - 0.5, 1.6, 1, 1, 1, COL.range);
     this.done(this.touch, i);
-    this.bot.fakes.slice(-3).forEach((f, j) => this.label(`f${j}`, 'Fałszywe wybicie', this.x(f.t), this.y(f.price) + f.dir * 1.6, 1, 'fake'));
+    this.bot.fakes.filter(f => !this.bot.shadows?.some(s => s.bar === f.t)).slice(-3).forEach((f, j) => this.label(`f${j}`, 'Fałszywe wybicie', this.x(f.t), this.y(f.price) + f.dir * 1.6, 1, 'fake'));
   }
 
   // Arkusz zleceń: przedni rząd to stan na żywo, kolejne rzędy w głąb to przeszłość (co 4 s).
@@ -274,6 +278,18 @@ export class Scene {
     this.bar(this.entry, a, b, E, 2, 0.14); this.bar(this.stop, a, b, S, 2, 0.18); this.bar(this.target, a, b, T, 2, 0.18);
     this.label('pe', `${p.dir > 0 ? 'Long' : 'Short'} ${px(p.entry)}`, a + 2.5, E, 2.4, 'soft'); this.label('ps', `${p.be ? 'Stop na zero' : 'Stop'} ${px(p.sl)}`, b - 3, S - p.dir * 0.9, 2.4, 'sell'); this.label('pt', `Cel ${px(p.tp)}`, b - 3, T + p.dir * 0.9, 2.4, 'buy');
     const r = this.bot.pnl(); this.label('pp', `${r.usd >= 0 ? '+' : '−'}${num(Math.abs(r.usd), 2)} USDT`, a + 2.5, this.y(this.m.price) + p.dir * 1.4, 2.4, r.usd >= 0 ? 'buy' : 'sell');
+  }
+
+  // Duchy: pole od ceny, po której bot by wszedł, do miejsca, w którym by wyszedł. Szare, dopóki wynik nie zapadł.
+  drawShadows() {
+    let n = 0; const list = this.bot.shadows ?? [];
+    for (const s of list.slice(-12).filter(s => this.x(s.t1 ?? this.m.now()) > -BARS + 4).slice(-4)) {
+      const a = this.x(s.t) - 0.5, b = Math.max(a + 1.2, this.x(s.t1 ?? this.m.now()) - 0.5), p = s.exit ?? this.m.price, r = s.r ?? netR(s, p), E = this.y(s.entry), P = this.y(p), fake = s.kind === 'fake';
+      this.put(this.shades, n, (a + b) / 2, (E + P) / 2, 1.9, b - a, Math.max(0.3, Math.abs(E - P)), 0.5, s.r == null ? COL.mute : r > 0 ? COL.buy : COL.sell);
+      const what = fake ? `Pułapka ${s.dir > 0 ? 'górą' : 'dołem'}` : `Odrzucony ${s.dir > 0 ? 'long' : 'short'}`, val = `${r >= 0 ? '+' : '−'}${num(Math.abs(r), 1)} R`;
+      this.label(`sh${n}`, `${what}: ${s.r == null ? `na razie ${val}` : `${fake ? 'dałaby' : 'dałby'} ${val}`}`, (a + b) / 2, clamp(s.dir > 0 ? Math.max(E, P) + 1.3 + (n % 2) * 1.5 : Math.min(E, P) - 1.3 - (n % 2) * 1.5, -H / 2, H / 2 + 2), 2.4, 'ghost'); n++;
+    }
+    this.done(this.shades, n);
   }
 
   // Bramy: publikacje makro na osi czasu (12 ostatnich godzin i najbliższa godzina).
