@@ -7,6 +7,7 @@ APP=/opt/sprezyna
 SIM=${SIM:-0}
 SRC=${SRC:-}
 ADDR=${ADDR:-}
+CADDY=/etc/caddy/Caddyfile
 
 step() { printf '\n== %s\n' "$*"; }
 die() { printf '\nBŁĄD: %s\n' "$*" >&2; exit 1; }
@@ -97,11 +98,9 @@ EOF
   echo "Działa."
 
   step "Adres HTTPS"
-  if [ -z "$ADDR" ]; then
-    ip=$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')
-    # Darmowa nazwa wskazująca na ten adres IP. Nazwa z samego serwera bywa niewidoczna z internetu (/etc/hosts).
-    ADDR="${ip//./-}.sslip.io"
-  fi
+  [ -n "$ADDR" ] || ADDR=$(pick_addr)
+  [ -n "$ADDR" ] || die "Bot działa, ale nie znam publicznego adresu serwera. Uruchom ponownie z ADDR=1-2-3-4.sslip.io, wpisując adres IP z panelu z myślnikami."
+  echo "$ADDR"
   apt-get -o DPkg::Lock::Timeout=300 install -y -qq caddy >/dev/null
   if [ -f /etc/caddy/Caddyfile ] && ! grep -q '^# sprezyna' /etc/caddy/Caddyfile; then cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.przed-sprezyna; fi
   cat > /etc/caddy/Caddyfile <<EOF
@@ -120,6 +119,25 @@ EOF
     journalctl -u caddy -n 15 --no-pager
     die "Bot działa, ale adres https://$ADDR nie odpowiada. Sprawdź, czy porty 80 i 443 są otwarte."
   fi
+}
+
+# Adresy z sieci wewnętrznej, niewidoczne z internetu (kropki lub myślniki).
+private() { [[ "$1" =~ ^(10|127|192[.-]168|169[.-]254|172[.-](1[6-9]|2[0-9]|3[01])|100[.-](6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7]))[.-] ]]; }
+# Aktualizacja zachowuje dotychczasowy adres. Nowa instalacja bierze publiczny adres IP i darmową nazwę, która na niego wskazuje.
+pick_addr() {
+  local old ip url
+  old=$(grep -A1 '^# sprezyna' "$CADDY" 2>/dev/null | sed -n '2s/ {.*//p' || true)
+  if [ -n "$old" ] && ! private "$old"; then echo "$old"; return 0; fi
+  ip=$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p' || true)
+  if [ -z "$ip" ] || private "$ip"; then
+    ip=
+    for url in https://checkip.amazonaws.com https://api.ipify.org; do
+      ip=$(curl -4 -fsS -m 10 "$url" 2>/dev/null | tr -d '[:space:]' || true)
+      if [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] && ! private "$ip"; then break; fi
+      ip=
+    done
+  fi
+  [ -z "$ip" ] || echo "${ip//./-}.sslip.io"
 }
 
 wait_for() { for _ in $(seq 45); do curl -fsS -m 5 -o /dev/null "$@" 2>/dev/null && return 0; sleep 2; done; return 1; }
