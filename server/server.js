@@ -59,6 +59,7 @@ const state = () => { if (Date.now() - cache.t > 500) cache = { t: Date.now(), b
 const routes = {
   '/state': state,
   '/trades': () => JSON.stringify(bot.trades.slice(-500)),
+  '/shadows': () => JSON.stringify(bot.shadows),
   '/macro.json': () => (fs.existsSync(macroFile) ? fs.readFileSync(macroFile) : null),
 };
 http.createServer((q, r) => {
@@ -75,11 +76,8 @@ for (let i = 0; ; i++) {
 if (!SIM) {
   await buildMacro(); setInterval(buildMacro, 30 * 60000);
   await macro.start(() => {});
-  if (bot.pos) for (let from = bot.pos.checked; bot.pos && from < Date.now();) {
-    const k = await fetchMinutes(from).catch(() => []); if (!k.length) break;
-    bot.replayPosition(k); from = k[k.length - 1].t + 60000; if (k.length < 1000) break;
-  }
-} else bot.pos = null; // symulacja zaczyna scenariusz od nowa, więc stara pozycja nie ma sensu
+  await bot.catchUp(fetchMinutes);
+} else { bot.pos = null; bot.shadows = bot.shadows.filter(s => s.done); } // symulacja zaczyna scenariusz od nowa
 bot.init();
 market.refreshLiq(); setInterval(() => market.refreshLiq(), 10000);
 
