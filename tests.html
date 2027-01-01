@@ -10,6 +10,7 @@ import { openShadow, stepShadow, barShadow, netR, shadowStats, testPower } from 
 import { Journal, journalStats, toCSV, shadowsCSV } from './js/journal.js';
 import { snapshot, RemoteBot } from './js/remote.js';
 import { compose, Phone } from './js/notify.js';
+import * as E from './js/touch-data.js';
 let pass = 0, fail = 0;
 const ok = (n, c, x = '') => { c ? pass++ : fail++; o.insertAdjacentHTML('beforeend', `<span class="${c ? '' : 'f'}">${c ? 'OK ' : 'BŁĄD'} ${n} ${x}</span>\n`); };
 let s = 7; const rnd = () => (s = (s * 1664525 + 1013904223) % 4294967296) / 4294967296;
@@ -157,5 +158,22 @@ for (const dir of [1, -1]) {
   ok('stary serwer bez duchów nie psuje strony', !R.old && Array.isArray(R.shadows)); { const { srev, ...old } = s; R.apply(old, null); ok('strona rozpoznaje serwer sprzed aktualizacji', R.old); const { tf, ...five } = s; R.apply(five, null, []); const was = R.tf; R.apply(s, null, []); ok('strona rozpoznaje serwer na 5 min', was === 5 && R.tf === MIN); R.apply({ ...s, srev: '1-1-1-1' }, null, [{ r: 1 }]); ok('duchy z serwera odczytane', !R.old && R.shadows.length === 1); }
   R.trades[0].note = 'nowa'; R.save(); ok('notatki zostają lokalnie i wracają do transakcji', saved[5] === 'nowa');
   R.seen = Date.now() - 60000; ok('cisza serwera wykryta', R.offline); }
+// Touch E
+{ const near = (a, b, e = 1e-6) => Math.abs(a - b) < e, pos = { d: 1, entry: 49009.7, stop: 48076.776, stop0: 48076.776, tp2: 49626.9, margin: 305.4908509503338, lev: 10, risk_usdt: 58.15170193492084 };
+  ok('touch E: wynik pozycji zgodny z botem', near(E.pnl(pos, 49044).usd, 2.1380127174002985, 1e-3) && near(E.pnl(pos, 48076.776, 0.0018).usd, -58.1517 - 5.4988, 1e-3));
+  const t = E.closed({ t_in: 1, t_out: 2, kierunek: 'short', cena_wejscia: 50733.3, stop0: 52231.34, rodzaj: 'strefa', wynik_R_brutto: 1.151, wynik_R_netto: 1.091, wynik_usdt: 91.06, konto: 1221.96 });
+  ok('touch E: cena wyjścia odtworzona z wyniku', near(t.exit, 49009.7, 1) && t.d === -1 && t.why === 'Przeciwna strefa');
+  const c = Array.from({ length: 25 }, (_, i) => ({ v: i === 22 ? 30 : 10 })), rv = E.relVolume(c); ok('touch E: krotność wolumenu z 20 poprzednich świec', rv[19] === null && near(rv[20], 1) && near(rv[22], 3) && near(rv[23], 10 / 11));
+  const Z = [['G', 47656.7, 47975.8, 'h1', 1, 2089, false], ['G', 48562.4, 48927.6, 'h1', 1, 1234, true], ['R', 49626.9, 51714.2, 'h1', 1, 2942, false], ['R', 51105.9, 51714.2, 'h4', 1, 3139]].map(E.zone), n = E.nearest(Z, 48900);
+  ok('touch E: najbliższe strefy', n.up.bot === 49626.9 && n.down.top === 47975.8 && n.in.length === 1 && n.in[0].hit && Z[3].hit === null && Z[3].tf === 'H4');
+  const wait = E.story({ bot: { position: null }, pending: 0 }, Z, 48900), held = E.story({ bot: { position: pos }, fee: 0.0018 }, Z, 49044); ok('touch E: opisy stanu', wait[0] === 'Czekam na dotknięcie strefy' && /Popyt do longa/.test(wait[1]) && /^Long otwarty/.test(held[0]) && /strefy podaży/.test(held[1]) && E.story({ bot: { position: null }, pending: 3 }, [], 1)[0] === 'Liczę nowe strefy');
+  const d = E.fromCopy({ generated_at: 5, price: 1, status: { updated: 4, pending: 0 }, zones: [], bots: [{ name: 'inny' }, { name: 'btc_touch_e', equity: 7, events: [{ ts: '2026-12-27 09:15', type: 'wejście', info: 'kierunek=short cena=49865.2 stop=50368.7 tp2=48558.3 interwal=h1 odwrócenie=False absorpcja=894' }, { ts: '2026-12-27 17:59', type: 'stop', info: 'czas=2026-12-27 17:59 cena=1' }, { ts: '2026-12-27 17:59', type: 'zamknięta', info: 'wejscie=2026-12-27 09:15 kierunek=short rodzaj=stop wynik_usdt=-30.52' }] }] });
+  const [a, b] = d.events.map(E.event); ok('touch E: dziennik z kopii czytelny, najnowszy wpis pierwszy', d.copy && d.bot.equity === 7 && d.events.length === 2 && a.kind === 'loss' && /Short zamknięty: stop, −30,52 USDT/.test(a.text) && /^Short po .*Strefa H1, absorpcja 894 BTC\.$/.test(b.text) && b.t === Date.UTC(2026, 11, 27, 9, 15));
+  ok('touch E: dziennik z serwera', /odwrócenie pozycji/.test(E.event({ ts: '2026-12-27 09:15', type: 'wejście', kierunek: 'long', cena: 1, stop: 1, tp2: 2, interwal: 'h4', absorpcja: 800, 'odwrócenie': true }).text));
+  const F = new E.TouchFeed('https://x.invalid/'); ok('touch E: brak danych wykryty', F.offline && F.late && !F.liveOk && F.url === 'https://x.invalid');
+  F.apply({ v: 1, seen: Date.now(), error: null, zones: [], price: 5, candles: [[3600000, 1, 2, 0.5, 1.5, 9]], bot: {} }); F.trades([{ ts: Date.now(), price: '6', size: '1', side: 'buy' }]); F.bars([{ t: 7200000, o: 6, h: 6, l: 6, c: 6, v: 1 }]);
+  ok('touch E: cena i świece na żywo', !F.offline && !F.late && F.liveOk && F.price === 6 && F.candles.length === 2 && F.candles[0].h === 6); F.data.seen = Date.now() - 6 * 60000; ok('touch E: bot bez świeżych danych wykryty', F.late);
+  const g = async (main, old) => { const f = new E.TouchFeed('https://x.invalid'); f.data = old; f.json = async u => { if (u.endsWith('/touch')) throw Object.assign(new Error('x'), { code: main }); return { generated_at: 1, price: 1, status: {}, zones: [], bots: [{ name: 'btc_touch_e' }] }; }; return f.poll().then(() => f.data.copy, () => 'błąd'); };
+  ok('touch E: kopia z GitHuba tylko gdy serwer jeszcze nie zna bota', await g(404, null) === true && await g(502, null) === 'błąd' && await g(404, { copy: false }) === 'błąd'); }
 o.append(`\n${pass} zaliczonych, ${fail} błędów`); document.title = `${pass}/${pass + fail}`;
 </script></html>

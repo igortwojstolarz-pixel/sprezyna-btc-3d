@@ -4,6 +4,7 @@ Wykrywa konsolidacje na BTCUSDT (Binance Futures, świece 15 min), sprawdza wybi
 
 - `index.html`: dane na żywo
 - `index.html?symulacja`: wymyślony scenariusz ze wszystkimi etapami (`?symulacja=short` w drugą stronę)
+- `touch.html`: drugi bot, touch E, w osobnej zakładce
 - `tests.html`: testy silnika w przeglądarce
 
 ## Budowa
@@ -20,6 +21,8 @@ Wykrywa konsolidacje na BTCUSDT (Binance Futures, świece 15 min), sprawdza wybi
 | `js/notify.js`, `server/telefon.sh` | powiadomienia na telefon przez ntfy |
 | `js/journal.js` | journal transakcji, statystyki, eksport CSV |
 | `js/scene.js`, `js/ui.js` | widok 3D, opisy i panele |
+| `touch.html`, `js/touch.js`, `js/touch-data.js`, `js/touch3d.js` | zakładka touch E: panele, dane i scena 3D |
+| `server/touch_e.py` | usługa touch E na serwerze |
 | `js/theme.js` | wersje wyglądu: Noc, Żar, Dzień |
 
 GitHub Actions (`.github/workflows/pages.yml`) publikuje stronę i co 10 minut lub rzadziej odświeża dane o likwidacjach, a co około 30 minut kalendarz makro. GitHub wyłącza harmonogram po 60 dniach bez zmian w repozytorium, wtedy trzeba go włączyć ponownie w zakładce Actions.
@@ -38,6 +41,15 @@ Skrypt najpierw sprawdza, czy Binance odpowiada, potem instaluje Node.js, usług
 - Podgląd pracy: `journalctl -u sprezyna -f`
 - Ustawienia: `/etc/sprezyna.env`, potem `sudo systemctl restart sprezyna`
 - Konto i journal: `/var/lib/sprezyna/account.json`
+
+### Touch E
+
+Ten sam skrypt instaluje drugą usługę, `sprezyna-touch`. Zasady i konto liczy niezmieniony kod z repozytorium [bot-tradingowy](https://github.com/igortwojstolarz-pixel/bot-tradingowy) w wersji wpisanej w `TOUCH_SHA` w `server/install.sh`. Zmiana zasad tam nie działa na serwerze, dopóki nie zmieni się ten numer.
+
+Przy pierwszej instalacji konto, otwarta pozycja i historia przechodzą z gałęzi `swingbot-data`. Później żyją tylko na serwerze, a aktualizacja ich nie rusza. Bez konta do przeniesienia bot nie startuje, żeby nie zacząć po cichu od zera. Awaria jednej usługi nie zatrzymuje drugiej.
+
+- Podgląd pracy: `journalctl -u sprezyna-touch -f`
+- Konto: `/var/lib/sprezyna-touch/btc_touch_e/` (`state.json`, `trades.csv`, `events.jsonl`)
 
 Serwer tylko udostępnia stan do odczytu. Nie ma żadnych kluczy, nie przyjmuje poleceń z sieci i handluje wyłącznie na papierze.
 

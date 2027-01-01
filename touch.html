@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Touch E: bot BTC na strefach w 3D</title>
+<meta name="description" content="Bot na papierze, który wchodzi na dotknięciu stref popytu i podaży BTC. Strefy, pozycja i transakcje w 3D.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2314212e'/><rect x='5' y='5' width='22' height='6' fill='%23ff6a7e'/><rect x='5' y='21' width='22' height='6' fill='%2335d6a8'/><path d='M8 14l6 5 5-4 5 4' stroke='%23fff' stroke-width='2.5' fill='none'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..110,400..750&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"}}</script>
+</head>
+<body class="touch">
+<header>
+  <div class="brand"><nav class="tabs" aria-label="Bot"><a href="./">Sprężyna</a><a href="touch.html" aria-current="page">Touch E</a></nav><span>BTC, strefy H1 i H4, konto na papierze</span></div>
+  <div class="quote"><b id="price">Łączę…</b><span id="chg"></span></div>
+  <div class="equity"><b id="equity"></b><span id="equityNote"></span></div>
+  <div class="links"><span id="conn" class="conn">łączę</span><button id="bInfo">Jak to działa</button></div>
+</header>
+<p id="copyBanner" class="sim" hidden>To jeszcze kopia z GitHuba. Touch E ruszy na serwerze z tym samym kontem, gdy uruchomisz tam polecenie aktualizacji.</p>
+
+<main>
+  <section class="now" aria-live="polite">
+    <ol id="steps"></ol>
+    <h1 id="headline">Łączę się z botem touch E</h1>
+    <p id="story">Pobieram strefy, konto i świece z Bitget.</p>
+  </section>
+
+  <section id="stage" aria-label="Widok 3D stref i ceny">
+    <div class="views" id="views" role="group" aria-label="Ustawienie kamery"></div>
+    <div id="tip" hidden></div>
+  </section>
+
+  <aside id="side">
+    <section id="secPos" hidden><h2>Otwarta pozycja <em id="posPnl"></em></h2><dl id="posFacts"></dl></section>
+    <section><h2><i style="--c:linear-gradient(0deg,var(--buy) 50%,var(--sell) 50%)"></i>Strefy</h2><p id="zoneNote" class="note"></p><ul id="zoneList" class="liq"></ul></section>
+    <section><h2>Konto <em id="accSum"></em></h2><dl id="accFacts"></dl><div id="curve" class="eq"></div></section>
+    <section><h2><i style="--c:var(--range)"></i>Wolumen</h2><p class="note">Nowa strefa może powstać tylko na świecy H1 lub H4 z wolumenem co najmniej 2× większym od średniej z 20 poprzednich.</p><dl id="volFacts"></dl></section>
+  </aside>
+
+  <section class="dock">
+    <div><h2>Co zrobił bot</h2><ol id="log"></ol></div>
+    <div><h2>Transakcje</h2><div class="tablewrap"><table id="trades"></table></div></div>
+  </section>
+</main>
+
+<dialog id="dlgInfo"><form method="dialog"><button aria-label="Zamknij">Zamknij</button></form>
+  <h2>Jak działa touch E</h2>
+  <p>Bot czeka, aż cena dotknie miejsca, w którym duży kupujący lub sprzedający wcześniej zatrzymał rynek. Korzysta z publicznych danych Bitget (kontrakt BTCUSDT) i handluje tylko wirtualnymi pieniędzmi. Nie ma kluczy ani połączenia z kontem.</p>
+  <h3>Strefa</h3>
+  <p>Powstaje na knocie świecy H1 lub H4, która miała wolumen co najmniej 2× większy od średniej i w której rynek wchłonął co najmniej 700 BTC. Popyt leży na dolnym knocie, podaż na górnym. Strefa żyje 60 dni albo do zamknięcia świecy 15 min po jej drugiej stronie.</p>
+  <h3>Wejście</h3>
+  <p>Long na pierwszym dotknięciu popytu, short na pierwszym dotknięciu podaży, po cenie otwarcia następnej świecy 15 min. Jeśli bot zauważy dotknięcie ponad 10 minut za późno, nie goni ceny.</p>
+  <h3>Wyjście</h3>
+  <ul><li>Stop leży 1% za dalszym brzegiem strefy. Bot go nie przesuwa.</li><li>Cel to najbliższa przeciwna strefa z chwili wejścia.</li><li>Dotknięcie każdej innej przeciwnej strefy też zamyka pozycję, a bot próbuje od razu wejść w drugą stronę.</li><li>Po 240 godzinach pozycja zamyka się sama.</li></ul>
+  <h3>Wielkość pozycji</h3>
+  <p>25% konta jako depozyt i dźwignia 10x, więc pozycja jest 2,5 razy większa od konta. Koszty liczone są jako 0,18% za wejście i wyjście razem oraz funding.</p>
+  <h3>Co widać w 3D</h3>
+  <ul><li>Jedna świeca to godzina, a jej grubość to wolumen.</li><li>Bryły to strefy: im głębsza, tym więcej BTC rynek tam wchłonął. Blade zostały już dotknięte.</li><li>Kręcący się kryształ stoi przy świecy, która utworzyła strefę.</li><li>Koraliki płyną od ceny do najbliższej strefy nad nią i pod nią.</li><li>Słupki na podłodze to wolumen. Żółte przekroczyły 2× średniej.</li></ul>
+  <h3>Czego to nie dowodzi</h3>
+  <p>Konto ma za sobą dopiero kilkanaście transakcji lub mniej na obecnych zasadach. To za mało, żeby odróżnić przewagę od szczęścia.</p>
+</dialog>
+<script type="module" src="js/touch.js"></script>
+</body>
+</html>

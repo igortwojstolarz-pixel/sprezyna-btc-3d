@@ -16,7 +16,10 @@ a { color: inherit; text-underline-offset: 3px; }
 header { display: flex; align-items: center; gap: 8px 34px; flex-wrap: wrap; padding: 9px 20px; border-bottom: 1px solid var(--line); }
 header > div { display: flex; align-items: baseline; gap: 9px; }
 header span { color: var(--soft); font-size: 14px; }
-.brand strong { font-size: 19px; font-stretch: 88%; font-weight: 700; }
+.tabs { display: flex; gap: 4px; }
+.tabs a { white-space: nowrap; font-size: 19px; font-stretch: 88%; font-weight: 700; text-decoration: none; color: var(--soft); padding: 2px 10px; border-radius: 5px; border: 1px solid transparent; }
+.tabs a:hover { color: var(--ink); border-color: var(--line); }
+.tabs a[aria-current] { color: var(--inv); background: var(--ink); }
 .quote b { font-size: 21px; font-weight: 650; }
 .links { margin-left: auto; align-items: center !important; flex-wrap: wrap; }
 .conn::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--range); margin-right: 7px; }
@@ -144,5 +147,7 @@ dialog label { display: block; margin-top: 18px; font-weight: 550; } dialog outp
 .tag.ghost { background: var(--paper); text-shadow: none; padding: 1px 6px; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--soft); }
 .looks { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; } .looks button { display: flex; align-items: center; gap: 8px; } .looks i { display: flex; border-radius: 3px; overflow: hidden; } .looks i b { width: 11px; height: 16px; }
 #log .ghost { color: var(--soft); }
+.touch #log li { grid-template-columns: 100px 1fr; } .touch .liq li small { grid-column: 1 / -1; }
+@media (min-width: 981px) { .touch .dock { grid-template-columns: 1fr 1.25fr; } }
 .jtabs { display: flex; flex-wrap: wrap; gap: 5px; margin: 4px 0 14px; } .jlist article.jrow:hover { background: none; } #journal table { margin: 6px 0 4px; font-size: 15px; } #journal td, #journal th { padding: 5px 14px 5px 0; border-top: 1px solid var(--line); } #journal tr:first-child th { border: 0; } #journal .jbar h3 { margin: 6px 0 0; }
 @media (max-width: 900px) { .jd { grid-template-columns: 1fr; } .jrow { grid-template-columns: 1fr auto auto; } .jrow .why1 { grid-column: 1 / -1; grid-row: 3; } .jrow > :nth-child(3) { grid-column: 1; grid-row: 2; } dialog { padding: 16px; } }
