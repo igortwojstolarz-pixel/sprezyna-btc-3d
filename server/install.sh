@@ -8,6 +8,9 @@ SIM=${SIM:-0}
 SRC=${SRC:-}
 ADDR=${ADDR:-}
 CADDY=/etc/caddy/Caddyfile
+# Drugi bot, touch E: jego kod (dokładnie ta wersja) i konto są w osobnym repozytorium.
+TOUCH_REPO=igortwojstolarz-pixel/bot-tradingowy
+TOUCH_SHA=6c410d6b77974148392049bac0bd64743b0d1e98
 
 step() { printf '\n== %s\n' "$*"; }
 die() { printf '\nBŁĄD: %s\n' "$*" >&2; exit 1; }
@@ -109,6 +112,9 @@ EOF
   wait_for http://127.0.0.1:8787/state || { journalctl -u sprezyna -n 30 --no-pager; die "Bot nie wystartował."; }
   echo "Działa."
 
+  step "Bot touch E"
+  if touch_bot; then echo "Działa."; else echo "UWAGA: touch E nie wystartował. Sprężyna działa dalej. Powód jest w liniach powyżej."; fi
+
   step "Adres HTTPS"
   [ -n "$ADDR" ] || ADDR=$(pick_addr)
   [ -n "$ADDR" ] || die "Bot działa, ale nie znam publicznego adresu serwera. Uruchom ponownie z ADDR=1-2-3-4.sslip.io, wpisując adres IP z panelu z myślnikami."
@@ -119,7 +125,12 @@ EOF
 # sprezyna
 $ADDR {
 	encode gzip
-	reverse_proxy 127.0.0.1:8787
+	handle /touch {
+		reverse_proxy 127.0.0.1:8788
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8787
+	}
 }
 EOF
   if command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null; fi
@@ -132,6 +143,51 @@ EOF
     journalctl -u caddy -n 15 --no-pager
     die "Bot działa, ale adres https://$ADDR nie odpowiada. Sprawdź, czy porty 80 i 443 są otwarte."
   fi
+}
+
+# Osobna usługa, więc awaria jednego bota nie zatrzymuje drugiego. Konto przenosi się z GitHuba tylko raz, potem żyje na serwerze.
+touch_bot() {
+  local t
+  [ "$(curl -s -o /dev/null -m 15 -w '%{http_code}' https://api.bitget.com/api/v2/public/time || true)" = 200 ] || { echo "Bitget nie odpowiada z tego serwera."; return 1; }
+  apt-get -o DPkg::Lock::Timeout=300 install -y -qq python3-numpy >/dev/null || return 1
+  t=$(mktemp -d "$APP/touch.XXXXXX") || return 1
+  curl -fsSL "https://codeload.github.com/$TOUCH_REPO/tar.gz/$TOUCH_SHA" | tar -xz -C "$t" --strip-components=3 --wildcards '*/docs/narzedzia/swingbot/*' '*/docs/narzedzia/nlbot/*' || { rm -rf "$t"; return 1; }
+  [ -f "$t/swingbot/runner.py" ] || { echo "Pobrany kod touch E jest niekompletny."; rm -rf "$t"; return 1; }
+  chown -R root:root "$t"; chmod -R u=rwX,go=rX "$t"; rm -rf "$APP/touch"; mv "$t" "$APP/touch"
+  rm -rf "$APP/touch-konto"
+  if [ ! -e /var/lib/private/sprezyna-touch/btc_touch_e/state.json ]; then
+    mkdir "$APP/touch-konto"
+    curl -fsSL "https://codeload.github.com/$TOUCH_REPO/tar.gz/refs/heads/swingbot-data" | tar -xz -C "$APP/touch-konto" --strip-components=1 --wildcards '*/_shared/*' '*/btc_touch_e/*' || { echo "Nie pobrałem konta touch E."; return 1; }
+    chmod -R u=rwX,go=rX "$APP/touch-konto"
+  fi
+  cat > /etc/systemd/system/sprezyna-touch.service <<EOF
+[Unit]
+Description=Touch E, bot BTC na papierze
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/python3 -B $APP/app/server/touch_e.py
+Environment=PYTHONUNBUFFERED=1 PYTHONUTF8=1 TOUCH_CODE=$APP/touch TOUCH_SEED=$APP/touch-konto
+Restart=always
+RestartSec=15
+DynamicUser=yes
+StateDirectory=sprezyna-touch
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+MemoryMax=500M
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  systemctl daemon-reload && systemctl enable -q sprezyna-touch && systemctl restart sprezyna-touch || return 1
+  wait_for http://127.0.0.1:8788/touch || { journalctl -u sprezyna-touch -n 30 --no-pager; return 1; }
 }
 
 # Adresy z sieci wewnętrznej, niewidoczne z internetu (kropki lub myślniki).
