@@ -80,7 +80,7 @@ if (!SIM) {
   await buildMacro(); setInterval(buildMacro, 30 * 60000);
   await macro.start(() => {});
   await bot.catchUp(fetchMinutes);
-} else { bot.pos = null; bot.shadows = bot.shadows.filter(s => s.r != null).map(s => ({ ...s, done: true })); } // symulacja zaczyna scenariusz od nowa
+} else { bot.pos = bot.keep = null; bot.shadows = bot.shadows.filter(s => s.r != null).map(s => ({ ...s, done: true })); } // symulacja zaczyna scenariusz od nowa
 bot.init(); phone.ready = true;
 say(`Powiadomienia na telefon: ${phone.on ? 'włączone' : 'wyłączone'}.`);
 market.refreshLiq(); setInterval(() => market.refreshLiq(), 10000);
