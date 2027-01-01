@@ -25,7 +25,7 @@ export class TouchScene extends Scene {
   }
   x(t) { return (t - this.xo) / HOUR; }
   y(p) { return MID + (p - (this.lo + this.hi) / 2) / (this.hi - this.lo) * H; }
-  get narrow() { return this.host.clientWidth < 600; } // telefon: bliższy kadr i krótsze podpisy
+  get narrow() { return this.host.clientWidth < 900; } // telefon i małe okno: bliższy kadr i krótsze podpisy
   frame(name) {
     const at = this.hi && this.m.price ? this.y(this.m.price) : 0;
     const whole = this.narrow ? { at: [-3, 1, 0], dir: [0.17, 0.2, 1], w: 58, h: 56 } : { at: [-30, -0.5, 0], dir: [0.17, 0.22, 1], w: 150, h: 55 };
