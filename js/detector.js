@@ -143,8 +143,9 @@ function measure(c, ind, i0, i1) {
 }
 
 // Szuka najlepszego okna kończącego się na świecy `end` (domyślnie ostatniej).
+// `weak` to najlepszy zakres, któremu brakuje punktów albo dotknięć. Bot na nim nie gra, tylko go śledzi.
 export function detectRange(c, ind, end = c.length - 1, minT = 0, threshold = CFG.rangeScore) {
-  let best = null, bestRank = -1, bestAny = null;
+  let best = null, bestRank = -1, bestAny = null, weak = null, weakRank = -1;
   for (let n = CFG.minBars; n <= CFG.maxBars; n += n < 24 ? 1 : 3) {
     const i0 = end - n + 1;
     if (i0 < 1 || c[i0].t < minT) break;
@@ -154,8 +155,9 @@ export function detectRange(c, ind, end = c.length - 1, minT = 0, threshold = CF
     const ok = m.score >= threshold && m.touchTop.length >= 2 && m.touchBottom.length >= 2 && m.inside >= 0.94 && m.lastInside;
     const rank = m.score + 0.12 * Math.log2(n / CFG.minBars) / Math.log2(CFG.maxBars / CFG.minBars);
     if (ok && rank > bestRank) { best = m; bestRank = rank; }
+    if (!ok && rank > weakRank && m.score >= CFG.keepScore && m.inside >= 0.94 && m.lastInside) { weak = m; weakRank = rank; }
   }
-  return { range: best, nearest: bestAny };
+  return { range: best, nearest: bestAny, weak: best ? null : weak };
 }
 
 // Wcześniejsze konsolidacje, tylko jako tło wykresu. Nie liczy żadnych wyników.

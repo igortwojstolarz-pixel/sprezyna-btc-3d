@@ -6,8 +6,8 @@ import { MIN, tfOf } from './detector.js';
 const clean = r => r && JSON.parse(JSON.stringify(r));
 
 export function snapshot(bot, extra = {}) {
-  const { state, range, nearest, past, fakes, brk, pos, retest, retests, info, equity, log, cfg, trades } = bot, last = trades[trades.length - 1], sh = bot.shadows ?? [];
-  return clean({ v: 1, tf: MIN, now: Date.now(), state, range, nearest, past: past.slice(-9), fakes, brk, pos, retest, retests, info, equity, log: log.slice(0, 60),
+  const { state, range, weak, keep, nearest, past, fakes, brk, pos, retest, retests, info, equity, log, cfg, trades } = bot, last = trades[trades.length - 1], sh = bot.shadows ?? [];
+  return clean({ v: 1, tf: MIN, now: Date.now(), state, range, weak: weak && { range: weak.range, brk: weak.brk && { dir: weak.brk.dir, t: weak.brk.t } }, keep, nearest, past: past.slice(-9), fakes, brk, pos, retest, retests, info, equity, log: log.slice(0, 60),
     cfg: { passScore: cfg.passScore, riskPct: cfg.riskPct }, bad: bot.ind ? bot.health() : ['start bota'], rev: `${trades.length}-${last?.t1 ?? 0}`, srev: `${sh.length}-${sh.filter(s => s.r != null).length}-${sh.filter(s => s.done).length}-${sh[sh.length - 1]?.t ?? 0}`, ...extra });
 }
 
@@ -15,7 +15,7 @@ export class RemoteBot extends EventTarget {
   constructor(market, url, notes) {
     super();
     Object.assign(this, { m: market, url: url.replace(/\/$/, ''), store: notes, notes: notes.load(), remote: true });
-    Object.assign(this, { state: 'SCAN', range: null, nearest: null, past: [], fakes: [], retest: null, retests: [], brk: null, pos: null, info: null, equity: 0, log: [], trades: [], shadows: [], srev: null, old: false, tf: MIN, cfg: { passScore: 62, riskPct: 0.5 }, bad: [], seen: 0, rev: null });
+    Object.assign(this, { state: 'SCAN', range: null, weak: null, keep: null, nearest: null, past: [], fakes: [], retest: null, retests: [], brk: null, pos: null, info: null, equity: 0, log: [], trades: [], shadows: [], srev: null, old: false, tf: MIN, cfg: { passScore: 62, riskPct: 0.5 }, bad: [], seen: 0, rev: null });
   }
   get offline() { return Date.now() - this.seen > 25000; }
   start() {
@@ -39,7 +39,7 @@ export class RemoteBot extends EventTarget {
     if (shadows) { this.shadows = shadows; this.srev = s.srev; }
     const was = this.state;
     if (trades) { this.trades = trades; this.rev = s.rev; for (const t of trades) if (this.notes[t.t0]) t.note = this.notes[t.t0]; }
-    for (const k of ['state', 'range', 'nearest', 'past', 'fakes', 'brk', 'pos', 'retest', 'retests', 'info', 'equity', 'log', 'cfg', 'bad', 'started', 'sim', 'phone']) this[k] = s[k] ?? null;
+    for (const k of ['state', 'range', 'weak', 'keep', 'nearest', 'past', 'fakes', 'brk', 'pos', 'retest', 'retests', 'info', 'equity', 'log', 'cfg', 'bad', 'started', 'sim', 'phone']) this[k] = s[k] ?? null;
     this.seen = Date.now();
     if (was !== this.state) this.dispatchEvent(new CustomEvent('state', { detail: this.state }));
   }

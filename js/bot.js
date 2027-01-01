@@ -10,13 +10,15 @@ export class Bot extends EventTarget {
     super();
     this.m = market; this.macro = macro; this.store = store;
     this.state = 'SCAN'; this.range = null; this.nearest = null; this.past = []; this.fakes = []; this.brk = null; this.minT = 0; this.coolUntil = 0;
+    this.weak = null; this.weakT = 0; // słabszy zakres śledzony na próbę
     this.retest = null; this.retests = []; this.log = []; this.cfg = { ...CFG }; this.away = 'karta była zamknięta';
     const s = store.load();
     this.equity = s.equity ?? 10000; this.trades = s.trades ?? []; this.shadows = s.shadows ?? []; this.pos = s.pos ?? null;
+    this.keep = s.keep ?? null; // zakres, do którego cena wróciła po transakcji
     if (s.passScore) this.cfg.passScore = s.passScore;
     if (s.riskPct) this.cfg.riskPct = s.riskPct;
   }
-  save() { this.store.save({ equity: this.equity, trades: this.trades.slice(-500), shadows: this.shadows.slice(-400), pos: this.pos, passScore: this.cfg.passScore, riskPct: this.cfg.riskPct }); }
+  save() { this.store.save({ equity: this.equity, trades: this.trades.slice(-500), shadows: this.shadows.slice(-400), pos: this.pos, keep: this.keep, passScore: this.cfg.passScore, riskPct: this.cfg.riskPct }); }
   say(kind, text) {
     this.log.unshift({ t: this.m.now(), kind, text }); if (this.log.length > 120) this.log.pop();
     this.dispatchEvent(new CustomEvent('log', { detail: { kind, text } }));
@@ -28,7 +30,11 @@ export class Bot extends EventTarget {
     this.past = pastRanges(c, this.ind).slice(-8);
     this.say('info', `Wczytano ${c.length} świec ${MIN} min. Wcześniejsze konsolidacje w tle: ${this.past.length}.`);
     if (this.pos) { this.range = this.pos.range; this.set('POS'); this.say('info', 'Wznawiam pozycję na papierze zapisaną wcześniej.'); }
-    else { const last = this.past[this.past.length - 1]; this.minT = last ? last.t1 + BAR : 0; this.scan(); }
+    else {
+      const last = this.past[this.past.length - 1], g = this.keep;
+      const from = last ? last.t1 + BAR : 0; if (g) g.reset = Math.max(g.reset, from);
+      this.minT = g ? g.minT : from; this.range = null; this.scan();
+    }
     this.m.addEventListener('close', e => this.onClose(e.detail));
     this.m.addEventListener('tick', () => this.tick());
   }
@@ -60,7 +66,7 @@ export class Bot extends EventTarget {
   follow(k) { for (const s of this.shadows) if (stepShadow(s, k)) this.told(s); }
   told(s) {
     const r = `${s.r >= 0 ? '+' : '−'}${num(Math.abs(s.r), 2)} R`, ago = dur(s.t1 - s.t);
-    this.say('ghost', s.kind === 'fake' ? `Pułapka ${s.dir > 0 ? 'górą' : 'dołem'}: wejście bez czekania dałoby ${r} po ${ago} (${s.reason}).`
+    this.say('ghost', s.kind === 'weak' ? `Na próbę: ${s.dir > 0 ? 'long' : 'short'} ze słabszego zakresu (${s.zone.score}/100) dałby ${r} po ${ago} (${s.reason}).` : s.kind === 'fake' ? `Pułapka ${s.dir > 0 ? 'górą' : 'dołem'}: wejście bez czekania dałoby ${r} po ${ago} (${s.reason}).`
       : `Odrzucony ${s.dir > 0 ? 'long' : 'short'} dałby ${r} po ${ago} (${s.reason}). ${s.r > 0 ? 'Odmowa kosztowała zysk.' : 'Odmowa się opłaciła.'}`);
     this.save();
   }
@@ -74,12 +80,42 @@ export class Bot extends EventTarget {
     return bad;
   }
 
+  // Zapamiętany zakres: bez zamknięć poza nim wystarcza łagodniejszy próg, jak w trwającej konsolidacji. Po wychyleniu potrzebuje znowu pełnych 75 punktów.
   scan() {
-    const c = this.m.closed, r = detectRange(c, this.ind, c.length - 1, this.minT);
+    const c = this.m.closed, g = this.keep, calm = g && c.every(k => k.t + BAR <= g.t || (k.c <= g.range.top + g.buf && k.c >= g.range.bottom - g.buf));
+    const r = detectRange(c, this.ind, c.length - 1, this.minT, calm ? CFG.keepScore : CFG.rangeScore);
     this.nearest = r.nearest;
-    if (!r.range) return;
-    this.range = r.range; this.fakes = []; this.refresh(); this.set('RANGE');
-    this.say('range', `Konsolidacja ${px(r.range.bottom)}–${px(r.range.top)}, trwa ${dur(r.range.n * BAR)}, ocena ${(r.range.score * 100).toFixed(0)}/100.`);
+    if (!r.range) {
+      if (!g) return this.seekWeak(c);
+      this.past.push({ ...g.range, exit: 0 }); this.keep = null; this.minT = g.reset; this.save();
+      this.say('info', 'Zakres sprzed transakcji nie spełnia już warunków konsolidacji. Szukam nowej.'); return this.scan();
+    }
+    this.weak = null; this.range = r.range; this.fakes = g ? [...g.fakes] : []; this.refresh(); this.set('RANGE');
+    if (g) this.say('range', `Wracam do konsolidacji sprzed transakcji: ${px(r.range.bottom)}–${px(r.range.top)}, ocena ${(r.range.score * 100).toFixed(0)}/100. Pilnuję jej dalej.`);
+    else this.say('range', `Konsolidacja ${px(r.range.bottom)}–${px(r.range.top)}, trwa ${dur(r.range.n * BAR)}, ocena ${(r.range.score * 100).toFixed(0)}/100.`);
+  }
+  // Słabszy zakres: za mało punktów albo dotknięć. Jeden naraz, bez wchodzenia i bez wpływu na konto.
+  seekWeak(c) {
+    if (this.weak?.brk) return;
+    const busy = this.shadows.some(s => s.kind === 'weak' && s.r == null), w = busy ? null : detectRange(c, this.ind, c.length - 1, Math.max(this.minT, this.weakT)).weak;
+    this.weak = w && { range: w, brk: null };
+  }
+  // Te same testy i to samo czekanie co przy prawdziwym wybiciu, ale wynikiem jest tylko wpis na próbę.
+  judgeWeak(k, late) {
+    const { range: r, brk: b, info } = this.weak, side = b.dir > 0 ? 'górą' : 'dołem', pts = Math.round(r.score * 100); b.bars++;
+    const v = b.out ? this.look(k, b, b.rt) : null; if (v) b.rt = { ...v, t: k.t };
+    this.evaluate(k, b, r, info);
+    if (v ? v.verdict === 'back' : b.dir * (k.c - b.edge) <= 0) { this.weak = null; return; }
+    const s = b.result.score, okClose = b.result.over >= CFG.breakBuffer; b.volBest = Math.max(b.volBest ?? 0, b.result.rvol); if (okClose) b.out = true;
+    if (!late && s >= this.cfg.passScore && okClose && !b.vetos.length) {
+      const up = r.touchTop.length, down = r.touchBottom.length, why = [r.score < CFG.rangeScore && 'points', Math.min(up, down) < 2 && 'touch'].filter(Boolean);
+      this.say('weak', `Na próbę: ${b.dir > 0 ? 'long' : 'short'} po ${px(b.plan.entry)} ze słabszego zakresu ${px(r.bottom)}–${px(r.top)} (${pts}/100, dotknięcia: ${up} góra, ${down} dół). Nie wchodzę, tylko liczę, co by z tego było.`);
+      this.haunt(openShadow('weak', b.plan, this.m.now(), { why, edge: b.edge, atr: b.atr, bar: k.t, rt: b.rt ? { verdict: b.rt.verdict, inside: b.rt.inside } : null, score: Math.round(s), zone: { t0: r.t0, t1: r.t1, top: r.top, bottom: r.bottom, score: pts, up, down } }));
+      this.weak = null; this.weakT = k.t + BAR;
+    } else if (b.bars >= CFG.maxWaitBars + (b.rt ? CFG.retestBars : 0) || b.why.includes('fee')) {
+      this.say('weak', `Słabszy zakres ${px(r.bottom)}–${px(r.top)} (${pts}/100) wybity ${side}, ale test wybicia też by go odrzucił: ${b.vetos[0] ?? (s < this.cfg.passScore ? `ocena ${s.toFixed(0)} na wymagane ${this.cfg.passScore}` : 'brak pewnego zamknięcia świecy')}.`);
+      this.weak = null; this.weakT = k.t;
+    }
   }
   refresh() { this.info = dossier(this.range, this.m.closed, this.m.minutes, this.m.oiByBar, this.fakes); }
 
@@ -87,7 +123,7 @@ export class Bot extends EventTarget {
     const c = this.m.closed; this.ind = indicators(c);
     const k = c[c.length - 1];
     for (const s of this.shadows) if (k.t + BAR > s.t && barShadow(s, k, s.kind === 'reject' && s.r == null ? this.look(k, { dir: s.dir, edge: s.edge, atr: s.atr ?? s.risk }, s.rt) : null)) this.told(s);
-    if (this.state === 'SCAN') this.scan();
+    if (this.state === 'SCAN') { if (this.weak?.brk) this.judgeWeak(k, late); this.scan(); }
     else if (this.state === 'RANGE') this.followRange(c);
     else if (this.state === 'BREAK') this.judge(k, late);
     else if (this.state === 'POS') {
@@ -96,7 +132,9 @@ export class Bot extends EventTarget {
       if (v?.verdict === 'back') this.exit(this.m.price, `prawdziwy powrót do zakresu: ${v.because}`);
       else if (this.m.now() - p.t >= maxHold(p)) this.exit(this.m.price, `minęło ${dur(maxHold(p))} bez dojścia do celu`);
       else this.save();
-    } else if (this.state === 'COOL' && k.t >= this.coolUntil) { this.set('SCAN'); this.range = null; this.say('info', 'Koniec przerwy, szukam nowej konsolidacji.'); this.scan(); }
+    } else if (this.state === 'COOL') {
+      if (k.t >= this.coolUntil) { this.set('SCAN'); this.range = null; if (!this.keep) this.say('info', 'Koniec przerwy, szukam nowej konsolidacji.'); this.scan(); }
+    }
   }
   followRange(c) {
     const k = c[c.length - 1], r = this.range, buf = CFG.breakBuffer * this.ind.atr[c.length - 1];
@@ -104,7 +142,7 @@ export class Bot extends EventTarget {
     const d = detectRange(c, this.ind, c.length - 1, this.minT, CFG.keepScore); this.nearest = d.nearest;
     if (!d.range) {
       this.say('info', 'Zakres przestał spełniać warunki konsolidacji. Szukam dalej.');
-      this.past.push({ ...r, exit: 0 }); this.range = null; this.set('SCAN'); return;
+      this.past.push({ ...r, exit: 0 }); this.range = this.keep = null; this.set('SCAN'); return;
     }
     this.range = d.range; this.refresh();
   }
@@ -134,10 +172,9 @@ export class Bot extends EventTarget {
     const atr = this.ind.atr[this.ind.atr.length - 1], now = { t: m.now(), h: p, l: p, c: p };
     this.follow(now);
     if (this.state === 'RANGE') {
-      const buf = CFG.breakBuffer * atr, r = this.range, dir = p > r.top + buf ? 1 : p < r.bottom - buf ? -1 : 0;
-      if (dir) {
-        const last = m.closed[m.closed.length - 1];
-        this.brk = { dir, t: m.now(), bars: 0, atr, edge: dir > 0 ? r.top : r.bottom, oi0: m.oiByBar.get(last.t) ?? null, ext: p, result: null };
+      const b = this.leaves(this.range, p, atr);
+      if (b) {
+        const dir = b.dir; this.brk = b;
         this.set('BREAK'); this.evaluate(m.current); this.brk.early = openShadow('fake', this.brk.plan, m.now(), { why: [], edge: this.brk.edge });
         this.say('break', `Cena wyszła ${dir > 0 ? 'górą' : 'dołem'} z zakresu przy ${px(p)}. Sprawdzam, czy to nie pułapka.`);
       }
@@ -145,17 +182,26 @@ export class Bot extends EventTarget {
       const b = this.brk; b.ext = b.dir > 0 ? Math.max(b.ext, p) : Math.min(b.ext, p); stepShadow(b.early, now);
       this.evaluate(m.current);
     } else if (this.state === 'POS') this.manage(p);
+    else if (this.state === 'SCAN' && this.weak && !this.weak.brk) {
+      const w = this.weak; w.brk = this.leaves(w.range, p, atr);
+      if (w.brk) w.info = dossier(w.range, m.closed, m.minutes, m.oiByBar, []);
+    }
     this.watch();
   }
+  // Wybicie w chwili, gdy cena wychodzi poza krawędź, albo null.
+  leaves(r, p, atr) {
+    const m = this.m, buf = CFG.breakBuffer * atr, dir = p > r.top + buf ? 1 : p < r.bottom - buf ? -1 : 0;
+    return dir ? { dir, t: m.now(), bars: 0, atr, edge: dir > 0 ? r.top : r.bottom, oi0: m.oiByBar.get(m.closed[m.closed.length - 1].t) ?? null, ext: p, result: null } : null;
+  }
 
-  evaluate(candle) {
-    const m = this.m, b = this.brk, r = this.range, c = m.closed;
+  evaluate(candle, b = this.brk, r = this.range, info = this.info) {
+    const m = this.m, c = m.closed;
     const box = c.filter(x => x.t >= r.t0 && x.t <= r.t1), after = m.candles.filter(x => x.t > r.t1);
     const cvdNow = [...box, ...after].reduce((s, x) => s + delta(x), 0);
     const f = m.flow(60000), im = m.imbalance();
     const vol = after.reduce((s, x) => s + x.v, 0), lq = m.liqs.filter(l => l.t >= b.t - BAR).reduce((s, l) => s + l.qty, 0);
     const elapsed = candle.closed ? 1 : (m.now() - candle.t) / BAR;
-    b.result = breakoutTests({ dir: b.dir, edge: b.edge, atr: b.atr, candle, elapsed, avgVol: mean(box.map(x => x.v)), cvdNow, cvdLo: this.info.cvdLo, cvdHi: this.info.cvdHi,
+    b.result = breakoutTests({ dir: b.dir, edge: b.edge, atr: b.atr, candle, elapsed, avgVol: mean(box.map(x => x.v)), cvdNow, cvdLo: info.cvdLo, cvdHi: info.cvdHi,
       oiPct: b.oi0 && m.oi ? (m.oi / b.oi0 - 1) * 100 : null, imbalance: im ? im.value : null, ofi: f.ofi, liqShare: vol ? lq / vol : null, spot: m.spotShare(candle.t), price: m.price,
       retest: b.out ? (candle.closed ? null : this.look(candle, b, b.rt)) ?? b.rt : null, volBest: b.volBest });
     const entry = m.best ? (b.dir > 0 ? m.best.a : m.best.b) : m.price;
@@ -190,13 +236,13 @@ export class Bot extends EventTarget {
       const low = s < this.cfg.passScore, why = [...new Set([...b.why, low && 'score', !okClose && 'close', late && 'data'].filter(Boolean))];
       this.say('reject', `Odpuszczam wybicie ${side}: ${b.vetos[0] ?? (low ? `ocena ${s.toFixed(0)} na wymagane ${this.cfg.passScore}` : late ? 'przerwa w danych' : 'świeca zamknęła się za blisko krawędzi')}. Sprawdzę, co by z tego było.`);
       this.haunt(openShadow('reject', b.plan, this.m.now(), { why, edge: b.edge, atr: b.atr, bar: k.t, score: Math.round(s), tests: b.result.tests.map(({ name, s }) => ({ name, s: s == null ? null : Math.round(s * 100) / 100 })) }));
-      this.past.push({ ...this.range, exit: b.dir }); this.minT = k.t; this.brk = null; this.range = null; this.set('SCAN');
+      this.past.push({ ...this.range, exit: b.dir }); this.minT = k.t; this.brk = null; this.range = this.keep = null; this.set('SCAN');
     } else if (!late && v?.verdict !== 'wait') this.say('wait', `Świeca zamknięta poza zakresem, ocena ${s.toFixed(0)}/${this.cfg.passScore}${b.vetos.length ? `, blokada: ${b.vetos[0]}` : ''}. Czekam na następną.`);
   }
 
   enter() {
     const b = this.brk, p = b.plan, now = this.m.now();
-    this.pos = { ...p, tf: MIN, atr: b.atr, rt: b.rt ?? null, held: b.held ?? 0, t: now, checked: now, bars: 0, score: b.result.score, be: false, sl0: p.sl, range: this.range, tests: b.result.tests.map(({ name, s, value }) => ({ name, s, value })), best: 0, worst: 0, ctx: this.context() };
+    this.pos = { ...p, tf: MIN, minT: this.minT, atr: b.atr, rt: b.rt ?? null, held: b.held ?? 0, t: now, checked: now, bars: 0, score: b.result.score, be: false, sl0: p.sl, range: this.range, tests: b.result.tests.map(({ name, s, value }) => ({ name, s, value })), best: 0, worst: 0, ctx: this.context() }; this.keep = null;
     this.set('POS'); this.save();
     this.say('enter', `${p.dir > 0 ? 'LONG' : 'SHORT'} na papierze po ${px(p.entry)}. Stop ${px(p.sl)}, cel ${px(p.tp)}, ocena ${b.result.score.toFixed(0)}/100.`);
   }
@@ -236,9 +282,12 @@ export class Bot extends EventTarget {
     this.trades.push({ tf: tfOf(p), dir: p.dir, t0: p.t, t1: t, entry: p.entry, exit: price, usd: r.usd, r: r.r, reason, score: p.score, sl0: p.sl0, tp: p.tp, qty: p.qty, fees: (p.entry + price) * p.qty * CFG.fee,
       held: p.held ?? 0, mfe: p.best / p.risk, mae: p.worst / p.risk, tests: p.tests, ctx: p.ctx, range: { t0: rg.t0, t1: rg.t1, top: rg.top, bottom: rg.bottom }, bars });
     this.say(r.usd >= 0 ? 'win' : 'loss', `Zamknięcie po ${px(price)}: ${reason}. Wynik ${usd(r.usd)} (${pct(r.usd / (this.equity - r.usd) * 100, 2)} konta).`);
-    if (this.range) this.past.push({ ...p.range, exit: p.dir });
-    const c = this.m.closed, last = c[c.length - 1].t;
-    this.pos = null; this.brk = null; this.retest = null; this.range = null; this.minT = last + BAR; this.coolUntil = last + CFG.cooldownBars * BAR;
+    const c = this.m.closed, last = c[c.length - 1].t, buf = CFG.breakBuffer * (p.atr ?? p.risk);
+    // Cena wróciła do zakresu, więc wybicie się nie udało, a konsolidacja mogła nie minąć. Po przerwie bot ocenia ją razem ze świecami sprzed transakcji.
+    this.keep = price <= rg.top + buf && price >= rg.bottom - buf ? { t, minT: p.minT ?? rg.t0, reset: last + BAR, range: rg, buf, fakes: [...this.fakes, { dir: p.dir, t: last, price: p.entry + p.dir * (p.best ?? 0) }] } : null;
+    if (this.keep) this.say('info', `Cena jest z powrotem w zakresie ${px(rg.bottom)}–${px(rg.top)}. Zapamiętuję go i po przerwie sprawdzę ponownie.`);
+    else if (this.range) this.past.push({ ...p.range, exit: p.dir });
+    this.pos = null; this.brk = null; this.retest = null; this.range = this.keep ? rg : null; this.minT = this.keep?.minT ?? last + BAR; this.coolUntil = last + CFG.cooldownBars * BAR;
     this.set('COOL'); this.save();
   }
 }

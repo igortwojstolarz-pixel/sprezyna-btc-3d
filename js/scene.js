@@ -231,10 +231,10 @@ export class Scene {
 
   // Dwie sprężyny: od ceny do górnej i do dolnej krawędzi. Im bliżej krawędzi, tym mocniej ściśnięta i jaśniejsza.
   drawCoils(rg) {
-    const st = this.bot.state, k = st === 'RANGE' ? rg : st === 'SCAN' ? this.bot.nearest : null, p = this.m.price, on = k && p < k.top && p > k.bottom; let n = 0;
+    const st = this.bot.state, w = this.bot.weak, k = st === 'RANGE' ? rg : st === 'SCAN' ? w?.range ?? this.bot.nearest : null, p = this.m.price, on = k && p < k.top && p > k.bottom; let n = 0;
     this.cand.visible = false; if (!k) return this.done(this.coils, 0);
     const T = this.y(k.top), B = this.y(k.bottom), P = this.y(p), H2 = T - B, scan = st === 'SCAN';
-    if (scan) { const s = clamp((k.score ?? 0) * 100 / 75), a = this.x(k.t0) - 0.5; this.area(this.cand, a, 1, B, T, -2.6, 2.6); this.cand.material.opacity = 0.04 + 0.1 * s; this.cand.children[0].material.opacity = 0.35 + 0.5 * s; this.label('cd', `Kandydat na konsolidację: ${Math.round((k.score ?? 0) * 100)}/75`, a, T + 1, 2.6, 'cand'); }
+    if (scan) { const s = clamp((k.score ?? 0) * 100 / 75), a = this.x(k.t0) - 0.5; this.area(this.cand, a, w?.brk ? this.x(k.t1) + 0.5 : 1, B, T, -2.6, 2.6); this.cand.material.opacity = 0.04 + 0.1 * s; this.cand.children[0].material.opacity = 0.35 + 0.5 * s; const pts = Math.round((k.score ?? 0) * 100); this.label('cd', w?.brk ? `Słabszy zakres (${pts}/100) wybity ${w.brk.dir > 0 ? 'górą' : 'dołem'}, sprawdzam na próbę` : w ? `Słabszy zakres: ${pts}/75, śledzę na próbę` : `Kandydat na konsolidację: ${pts}/75`, a, T + 1, 2.6, 'cand'); }
     // Zwoje z kulek: ta sama grubość drutu przy każdym ściśnięciu.
     if (on) for (const [from, len] of [[P, T - P], [B, P - B]]) {
       const g = 1 - len / H2, r = 1 + 0.5 * g, d = 0.3 + 0.12 * g;
@@ -364,7 +364,7 @@ export class Scene {
     for (const s of list.slice(-12).filter(s => this.x(s.t1 ?? this.m.now()) > -BARS + 4).slice(-4)) {
       const a = this.x(s.t) - 0.5, b = Math.max(a + 1.2, this.x(s.t1 ?? this.m.now()) - 0.5), p = s.exit ?? this.m.price, r = s.r ?? netR(s, p), E = this.y(s.entry), P = this.y(p), fake = s.kind === 'fake';
       this.put(this.shades, n, (a + b) / 2, (E + P) / 2, 1.9, b - a, Math.max(0.3, Math.abs(E - P)), 0.5, s.r == null ? COL.mute : r > 0 ? COL.buy : COL.sell);
-      const what = fake ? `Pułapka ${s.dir > 0 ? 'górą' : 'dołem'}` : `Odrzucony ${s.dir > 0 ? 'long' : 'short'}`, val = `${r >= 0 ? '+' : '−'}${num(Math.abs(r), 1)} R`;
+      const what = fake ? `Pułapka ${s.dir > 0 ? 'górą' : 'dołem'}` : s.kind === 'weak' ? `Na próbę ${s.dir > 0 ? 'long' : 'short'}` : `Odrzucony ${s.dir > 0 ? 'long' : 'short'}`, val = `${r >= 0 ? '+' : '−'}${num(Math.abs(r), 1)} R`;
       this.label(`sh${n}`, `${what}: ${s.r == null ? `na razie ${val}` : `${fake ? 'dałaby' : 'dałby'} ${val}`}`, (a + b) / 2, clamp(s.dir > 0 ? Math.max(E, P) + 1.3 + (n % 2) * 1.5 : Math.min(E, P) - 1.3 - (n % 2) * 1.5, -H / 2, H / 2 + 2), 2.4, 'ghost'); n++;
     }
     this.done(this.shades, n);
