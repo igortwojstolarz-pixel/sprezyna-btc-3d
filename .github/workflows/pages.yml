@@ -28,7 +28,7 @@ jobs:
         env:
           BINGX_KEY: ${{ secrets.BINGX_KEY }}
           BINGX_SECRET: ${{ secrets.BINGX_SECRET }}
-      - run: mkdir site && cp -r index.html style.css tests.html js data site/
+      - run: mkdir site && cp -r index.html touch.html style.css tests.html js data site/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

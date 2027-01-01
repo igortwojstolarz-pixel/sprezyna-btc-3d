@@ -64,12 +64,34 @@ jobs:
           curl -fsSk https://localhost/state > /tmp/state; sudo journalctl -u sprezyna --no-pager > /tmp/dziennik
           if grep -q "$topic" /tmp/state /tmp/dziennik; then echo "nazwa kanału wyciekła"; exit 1; fi
           grep -q '"phone":true' /tmp/state
+      - name: Touch E z przeniesionym kontem
+        run: |
+          for _ in $(seq 100); do curl -fsSk https://localhost/touch > /tmp/touch1 && grep -q '"seen":[0-9]' /tmp/touch1 && break; sleep 3; done
+          grep -q '"seen":[0-9]' /tmp/touch1 || { sudo journalctl -u sprezyna-touch -n 60 --no-pager; exit 1; }
+          python3 - <<'EOF'
+          import json
+          d = json.load(open('/tmp/touch1')); b = d['bot']; print(b['equity'], b['n_trades'], 'pozycja', b.get('position'), 'stref', len(d['zones']), 'do policzenia', d['pending'])
+          print(*d['zones'], sep='\n'); print(*d['events'][:4], sep='\n')
+          assert d['now'] - d['last_m15'] < 2400000, 'stare świece'
+          assert d['v'] == 1 and not d['error'] and b['n_trades'] >= 10 and len(b['trades']) == b['n_trades'] and b['equity'] == b['equity'], 'konto się nie przeniosło'
+          assert len(d['candles']) == 72 and all(len(z) == 7 for z in d['zones']), 'zły kształt danych'
+          EOF
+          konto() { sudo python3 -c 'import json; s=json.load(open("/var/lib/private/sprezyna-touch/btc_touch_e/state.json")); print(s["created_at"], s["n_trades"], s["equity"])'; }
+          konto | tee /tmp/konto-touch
+          sudo systemctl kill -s KILL sprezyna-touch; curl -fsSk https://localhost/state >/dev/null; echo "Sprężyna działa mimo awarii touch E"
+          for _ in $(seq 40); do curl -fsSk -o /dev/null https://localhost/touch 2>/dev/null && break; sleep 2; done
+          [ "$(konto)" = "$(cat /tmp/konto-touch)" ]; curl -fsSk https://localhost/touch >/dev/null
+          if STATE_DIRECTORY=$(mktemp -d) TOUCH_SEED=/brak TOUCH_CODE=/opt/sprezyna/touch timeout 30 python3 -B server/touch_e.py; then echo "bot ruszył bez konta"; exit 1; fi
+          if sudo journalctl -u sprezyna-touch --no-pager | grep -q '\] błąd'; then sudo journalctl -u sprezyna-touch -n 60 --no-pager; exit 1; fi
+          systemctl show sprezyna-touch -p MemoryCurrent -p User
       - name: Aktualizacja zostawia konto
         run: |
           set -o pipefail
           sudo SRC="$PWD" SIM=1 SIM_BAR_MS=60000 CURL_OPTS=-k bash server/install.sh | sed 's/sprezyna-[a-z2-9]\{14\}/sprezyna-***/'
           [ "$(sudo sed -n 's/^NTFY_TOPIC=//p' /etc/sprezyna.env)" = "$(cat /tmp/topic)" ]
           curl -fsSk https://localhost/trades | python3 -c 'import json,sys; t=json.load(sys.stdin); assert len(t)>=1; print(len(t), "transakcji po aktualizacji")'
+          [ "$(sudo python3 -c 'import json; s=json.load(open("/var/lib/private/sprezyna-touch/btc_touch_e/state.json")); print(s["created_at"], s["n_trades"], s["equity"])')" = "$(cat /tmp/konto-touch)" ]
+          [ ! -e /opt/sprezyna/touch-konto ]; curl -fsSk -o /dev/null https://localhost/touch
       - name: Dane na żywo, jeśli Binance wpuszcza ten serwer
         run: |
           code=$(curl -s -o /dev/null -m 15 -w '%{http_code}' https://fapi.binance.com/fapi/v1/time || true)
