@@ -12,7 +12,7 @@ Wykrywa konsolidacje na BTCUSDT (Binance Futures, świece 15 min), sprawdza wybi
 | Plik | Rola |
 |---|---|
 | `js/detector.js` | wskaźniki, konsolidacja, testy wybicia, plan pozycji, interwał świec w `MIN`, wszystkie progi w `CFG` |
-| `js/bot.js` | etapy pracy, konto na papierze |
+| `js/bot.js` | etapy pracy, konto na papierze, pamięć zakresu po nieudanym wybiciu, śledzenie słabszych zakresów |
 | `js/shadow.js` | śledzenie wybić, w które bot nie wszedł, i statystyki odmów |
 | `js/feed.js` | Binance: świece, transakcje, arkusz, likwidacje, open interest, rynek spot; symulacja |
 | `js/macro.js`, `tools/macro.py` | kalendarz publikacji i nagłówki |
@@ -59,7 +59,7 @@ BingX wymaga klucza API. Wystarczy klucz **tylko do odczytu**, bez handlu i wyp�
 
 ## Ograniczenia
 
-- Strategia nie była sprawdzana na historii. Progi pochodzą z opisanych metod, a próg konsolidacji ustawiono na danych losowych: przy 75 punktach około 15% czysto losowych wykresów nadal wygląda jak konsolidacja.
+- Strategia nie była sprawdzana na historii. Progi pochodzą z opisanych metod, a próg konsolidacji ustawiono na danych losowych: przy 75 punktach około 15% czysto losowych wykresów nadal wygląda jak konsolidacja. Słabsze zakresy (od 55 punktów) bot śledzi na próbę, bez wchodzenia, żeby pokazać, czy ten próg kosztuje zyski.
 - Bez serwera bot działa, dopóki karta jest otwarta.
 - Wynik liczy prowizję 0,05% na stronę, ale nie poślizg.
 

@@ -146,7 +146,7 @@ dialog label { display: block; margin-top: 18px; font-weight: 550; } dialog outp
 .why li::before { font-weight: 700; } .why .ok::before { content: "✓"; color: var(--buy); } .why .mid::before { content: "~"; } .why .no::before { content: "✕"; color: var(--sell); } .why .na::before { content: "?"; }
 .tag.ghost { background: var(--paper); text-shadow: none; padding: 1px 6px; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--soft); }
 .looks { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; } .looks button { display: flex; align-items: center; gap: 8px; } .looks i { display: flex; border-radius: 3px; overflow: hidden; } .looks i b { width: 11px; height: 16px; }
-#log .ghost { color: var(--soft); }
+#log .ghost, #log .weak { color: var(--soft); }
 .touch #log li { grid-template-columns: 100px 1fr; } .touch .liq li small { grid-column: 1 / -1; }
 @media (min-width: 981px) { .touch .dock { grid-template-columns: 1fr 1.25fr; } }
 .jtabs { display: flex; flex-wrap: wrap; gap: 5px; margin: 4px 0 14px; } .jlist article.jrow:hover { background: none; } #journal table { margin: 6px 0 4px; font-size: 15px; } #journal td, #journal th { padding: 5px 14px 5px 0; border-top: 1px solid var(--line); } #journal tr:first-child th { border: 0; } #journal .jbar h3 { margin: 6px 0 0; }
