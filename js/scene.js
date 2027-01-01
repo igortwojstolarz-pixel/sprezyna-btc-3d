@@ -134,7 +134,7 @@ export class Scene {
     let l = this.labels.get(key);
     if (!l) { const d = document.createElement('div'); l = new CSS2DObject(d); this.s.add(l); this.labels.set(key, l); }
     if (l.txt !== text) { l.element.textContent = text; l.txt = text; }
-    const c = `tag ${cls}`; if (l.element.className !== c) { l.element.className = c; l.base = { test: 0, val: 0, range: 0, verdict: 0, liq: 0, price: 1, lane: 1, left: 1, cand: 0 }[cls] ?? 0.5; }
+    const c = `tag ${cls}`; if (l.element.className !== c) { l.element.className = c; l.base = { test: 0, val: 0, range: 0, verdict: 0, liq: 0, price: 1, lane: 1, left: 1, cand: 0 }[cls] ?? (cls.endsWith(' l') ? 0 : 0.5); }
     l.position.set(x, y, z); l.used = this.tick;
     // Podpis, który wyszedłby poza kadr, przesuwa się do środka.
     const W = this.host.clientWidth, w = text.length * 6.9 + 16, sx = (this.v.set(x, y, z).project(this.cam).x + 1) / 2 * W; l.center.set(sx > 0 && sx < W && cls !== 'axis' ? clamp(l.base, 1 - (W - sx - 6) / w, (sx - 6) / w) : l.base, 0.5);
@@ -166,7 +166,11 @@ export class Scene {
     this.flushTrades(now); this.drawParticles(now);
     this.bar(this.now, -0.2, BOOK_X - 0.6, this.y(m.price), 0, 0.1 + 0.12 * this.act);
     this.label('px', px(m.price), BOOK_X - 0.4, this.y(m.price), 0.4, 'price');
+    this.finish(now, vis);
+  }
 
+  // Koniec klatki, wspólny dla obu botów: sprzątanie podpisów, ruch kamery, poświata.
+  finish(now, vis) {
     for (const [key, l] of this.labels) if (l.used !== this.tick) { this.s.remove(l); l.element.remove(); this.labels.delete(key); }
     if (this.fly) {
       const f = this.fly, t = clamp((now - f.t) / 1500), e = t * t * (3 - 2 * t);
