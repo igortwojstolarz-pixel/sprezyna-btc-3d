@@ -18,8 +18,8 @@ export const CFG = {
   returnDeep: 0.35,     // zamknięcie tak głęboko w zakresie to już powrót, bez dyskusji
   holdScore: 50,        // tyle punktów obrony krawędzi trzeba mieć
   retestBars: 2,        // tyle świec dłużej czeka bot, gdy trwa retest
-  minNetRR: 1.0,        // zysk do ryzyka po prowizji
-  targetR: 2.2,
+  maxCost: 0.27,        // prowizja może zabrać najwyżej tyle drogi do celu
+  targetR: 2.2,         // cel: tyle razy droga od wejścia do 35% głębokości strefy
   fee: 0.0005,          // taker 0,05% na stronę
   riskPct: 0.5,         // % konta na pozycję
   maxLeverage: 5,
@@ -226,7 +226,7 @@ export function dossier(range, c, minutes, oiByBar, fakes) {
     fakesUp: up, fakesDown: down, signs, lean: signs.reduce((s, x) => s + x.dir, 0) };
 }
 
-export const RETEST = { held: 'Retest obroniony', wait: 'Retest trwa', back: 'Prawdziwy powrót do strefy' };
+export const RETEST = { held: 'Retest obroniony', wait: 'Retest trwa', deep: 'Retest całej strefy', back: 'Prawdziwy powrót do strefy' };
 
 /* Retest czy prawdziwy powrót: cena po wybiciu znowu jest przy krawędzi.
    x: { dir, edge, atr, candle, elapsed, avgVol, oiPct, waited }, waited = poprzednia świeca zamknęła się lekko w zakresie.
@@ -301,13 +301,15 @@ export function breakoutTests(x) {
   return { tests, against, flow, rvol: now, coverage: W / tests.reduce((s, t) => s + t.w, 0) * 100, score: W ? have.reduce((s, t) => s + t.w * t.s, 0) / W * 100 : 0, over };
 }
 
+// Stop leży za drugą krawędzią, tam, gdzie bot uznałby wyjście w przeciwną stronę. Retest może więc objąć całą strefę.
+// Cel nie rośnie razem ze stopem, dlatego zysk bywa mniejszy od ryzyka. `wide` odróżnia te pozycje od dawnych, ze stopem w strefie.
 export function tradePlan(dir, entry, range, atr, equity, cfg = CFG) {
-  const edge = dir > 0 ? range.top : range.bottom;
-  const risk = Math.max(dir * (entry - edge) + 0.35 * range.width, atr);
-  const target = Math.max(range.width, cfg.targetR * risk);
+  const edge = dir > 0 ? range.top : range.bottom, far = dir > 0 ? range.bottom : range.top;
+  const sl = far - dir * (CFG.breakBuffer * atr), risk = dir * (entry - sl);
+  const target = Math.max(range.width, cfg.targetR * Math.max(dir * (entry - edge) + 0.35 * range.width, atr));
   const cost = 2 * cfg.fee * entry;
   const netRR = (target - cost) / (risk + cost);
   const riskUsd = equity * cfg.riskPct / 100;
   const qty = Math.min(riskUsd / (risk + cost), equity * cfg.maxLeverage / entry);
-  return { dir, entry, sl: entry - dir * risk, tp: entry + dir * target, risk, target, cost, netRR, qty };
+  return { dir, entry, wide: true, sl, tp: entry + dir * target, risk, target, cost, netRR, qty };
 }

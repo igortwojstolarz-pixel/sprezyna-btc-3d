@@ -148,23 +148,26 @@ export class Bot extends EventTarget {
   }
 
   // Retest czy powrót: pilnuje krawędzi, z której cena wyszła. Przed wejściem i w trakcie pozycji tak samo.
-  guard() { const p = this.pos, b = this.brk; return p ? { dir: p.dir, edge: p.dir > 0 ? p.range.top : p.range.bottom, atr: p.atr ?? p.range.atr } : b?.out ? b : null; }
+  guard() { const p = this.pos, b = this.brk; return p ? { dir: p.dir, edge: p.dir > 0 ? p.range.top : p.range.bottom, atr: p.atr ?? p.range.atr, wide: p.wide, width: p.range.width } : b?.out ? b : null; }
   look(k, g, prev) {
     const m = this.m, c = m.candles, i = c.findLastIndex(x => x.t === k.t), o0 = i > 0 ? m.oiByBar.get(c[i - 1].t) : null, o1 = k.closed ? m.oiByBar.get(k.t) : m.oi;
-    return retestCheck({ dir: g.dir, edge: g.edge, atr: g.atr, candle: k, elapsed: k.closed ? 1 : (m.now() - k.t) / BAR, avgVol: mean(c.slice(Math.max(0, i - 20), Math.max(0, i)).map(x => x.v)),
+    const v = retestCheck({ dir: g.dir, edge: g.edge, atr: g.atr, candle: k, elapsed: k.closed ? 1 : (m.now() - k.t) / BAR, avgVol: mean(c.slice(Math.max(0, i - 20), Math.max(0, i)).map(x => x.v)),
       oiPct: o0 && o1 ? (o1 / o0 - 1) * 100 : null, waited: prev?.verdict === 'wait' && prev.inside });
+    // Stop jest za strefą, więc cena w środku to retest całej strefy, a nie powód do wyjścia.
+    return v?.inside && g.wide ? { ...v, verdict: 'deep', pct: Math.min(100, g.dir * (g.edge - k.c) / g.width * 100) } : v;
   }
   // Zapisuje wyrok po zamkniętej świecy, x to wybicie albo pozycja.
   mark(x, v, k) {
     const g = this.guard(), again = x.rt?.verdict === v.verdict && k.t - x.rt.t <= BAR; x.rt = { ...v, t: k.t, edge: g.edge, dir: g.dir }; if (v.verdict === 'held' && !again) x.held = (x.held ?? 0) + 1;
-    this.retests.push({ t: k.t, edge: g.edge, dir: g.dir, verdict: v.verdict }); if (this.retests.length > 8) this.retests.shift();
+    if (v.verdict !== 'deep' || !again) this.retests.push({ t: k.t, edge: g.edge, dir: g.dir, verdict: v.verdict }); if (this.retests.length > 8) this.retests.shift();
+    if (v.verdict === 'deep' && !again) this.say('retest', `Cena wróciła do strefy, na ${num(v.pct)}% jej głębokości. Traktuję to jako retest całej strefy i trzymam pozycję. Stop czeka za drugą krawędzią, przy ${px(x.sl)}.`);
     if (v.verdict === 'held' && !again) this.say('retest', `Retest obroniony: cena wróciła do krawędzi ${px(g.edge)}, a świeca zamknęła się po stronie wybicia. Obrona ${v.hold.toFixed(0)}/100.`);
     if (v.verdict === 'wait') this.say('retest', v.inside ? `Retest trwa: świeca zamknęła się lekko w zakresie, ale bez dużego nacisku (obrona ${v.hold.toFixed(0)}/100). Daję jej jeszcze jedną świecę.` : `Retest trwa: świeca zamknęła się poza zakresem, ale obrona jest słaba (${v.hold.toFixed(0)}/100: ${v.because}).`);
   }
   watch() {
     const g = this.guard(), x = this.pos ?? this.brk, k = this.m.current, live = g && k && !k.closed ? this.look(k, g, x.rt) : null;
     this.retest = live ? { ...live, live: true, t: k.t, edge: g.edge, dir: g.dir } : g && x.rt && k && k.t - x.rt.t <= BAR ? x.rt : null;
-    if (this.retest) this.retest.atr = g.atr;
+    if (this.retest) Object.assign(this.retest, { atr: g.atr, wide: g.wide, width: g.width });
   }
 
   tick() {
@@ -214,7 +217,7 @@ export class Bot extends EventTarget {
     const lq2 = m.liquidity();
     if (lq2?.spread > CFG.maxSpread) no('liq', `spread jest za szeroki: ${num(lq2.spread * m.price, 1)} $`);
     if (lq2?.ratio != null && lq2.ratio < CFG.minDepth) no('liq', `arkusz jest pusty: ${num(lq2.ratio * 100)}% zwykłej głębokości`);
-    if (b.plan.netRR < CFG.minNetRR) no('fee', `prowizja zjada zysk: po kosztach ${b.plan.netRR.toFixed(2).replace('.', ',')} zysku na 1 ryzyka`);
+    if (b.plan.cost > CFG.maxCost * b.plan.target) no('fee', `prowizja zjada zysk: zabrałaby ${num(b.plan.cost / b.plan.target * 100)}% drogi do celu`);
     return b;
   }
 
@@ -279,14 +282,14 @@ export class Bot extends EventTarget {
     this.equity += r.usd;
     this.track(price);
     const rg = p.range, from = Math.max(rg.t0 - 4 * BAR, p.t - 50 * BAR), bars = this.m.candles.filter(k => k.t >= from && k.t <= t).slice(-75).map(k => [k.t, k.o, k.h, k.l, k.c].map(v => Math.round(v * 10) / 10));
-    this.trades.push({ tf: tfOf(p), dir: p.dir, t0: p.t, t1: t, entry: p.entry, exit: price, usd: r.usd, r: r.r, reason, score: p.score, sl0: p.sl0, tp: p.tp, qty: p.qty, fees: (p.entry + price) * p.qty * CFG.fee,
+    this.trades.push({ tf: tfOf(p), wide: p.wide, dir: p.dir, t0: p.t, t1: t, entry: p.entry, exit: price, usd: r.usd, r: r.r, reason, score: p.score, sl0: p.sl0, tp: p.tp, qty: p.qty, fees: (p.entry + price) * p.qty * CFG.fee,
       held: p.held ?? 0, mfe: p.best / p.risk, mae: p.worst / p.risk, tests: p.tests, ctx: p.ctx, range: { t0: rg.t0, t1: rg.t1, top: rg.top, bottom: rg.bottom }, bars });
     this.say(r.usd >= 0 ? 'win' : 'loss', `Zamknięcie po ${px(price)}: ${reason}. Wynik ${usd(r.usd)} (${pct(r.usd / (this.equity - r.usd) * 100, 2)} konta).`);
     const c = this.m.closed, last = c[c.length - 1].t, buf = CFG.breakBuffer * (p.atr ?? p.risk);
     // Cena wróciła do zakresu, więc wybicie się nie udało, a konsolidacja mogła nie minąć. Po przerwie bot ocenia ją razem ze świecami sprzed transakcji.
-    this.keep = price <= rg.top + buf && price >= rg.bottom - buf ? { t, minT: p.minT ?? rg.t0, reset: last + BAR, range: rg, buf, fakes: [...this.fakes, { dir: p.dir, t: last, price: p.entry + p.dir * (p.best ?? 0) }] } : null;
+    this.keep = price < rg.top + buf && price > rg.bottom - buf ? { t, minT: p.minT ?? rg.t0, reset: last + BAR, range: rg, buf, fakes: [...this.fakes, { dir: p.dir, t: last, price: p.entry + p.dir * (p.best ?? 0) }] } : null;
     if (this.keep) this.say('info', `Cena jest z powrotem w zakresie ${px(rg.bottom)}–${px(rg.top)}. Zapamiętuję go i po przerwie sprawdzę ponownie.`);
-    else if (this.range) this.past.push({ ...p.range, exit: p.dir });
+    else if (this.range) this.past.push({ ...p.range, exit: price > rg.top ? 1 : price < rg.bottom ? -1 : p.dir });
     this.pos = null; this.brk = null; this.retest = null; this.range = this.keep ? rg : null; this.minT = this.keep?.minT ?? last + BAR; this.coolUntil = last + CFG.cooldownBars * BAR;
     this.set('COOL'); this.save();
   }

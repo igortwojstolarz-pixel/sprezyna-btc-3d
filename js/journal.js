@@ -16,18 +16,19 @@ export function journalStats(trades, equity) {
 
 const f = (x, d = 2) => Number.isFinite(x) ? x.toFixed(d).replace('.', ',') : '';
 const s = v => { let t = String(v ?? ''); if (/^[=+\-@\t]/.test(t)) t = `'${t}`; return `"${t.replace(/"/g, '""')}"`; };
-const other = x => tfOf(x) === MIN ? '' : `, świece ${tfOf(x)} min`;
+const same = x => tfOf(x) === MIN && !!x.wide; // obecne zasady: interwał i stop za strefą
+const other = x => tfOf(x) !== MIN ? `, świece ${tfOf(x)} min` : x.wide ? '' : ', stop w strefie', rule = x => s(x.wide ? 'za strefą' : 'w strefie');
 const iso = t => new Date(t).toLocaleString('pl-PL');
 const names = x => x.kind === 'fake' ? ['Wróciła do zakresu'] : x.why.map(id => WHY[id] ?? WEAK[id] ?? id);
 const KIND = { fake: 'Fałszywe wybicie', weak: 'Słabszy zakres' };
 export function shadowsCSV(list) {
-  const head = ['Kiedy', 'Rodzaj', 'Kierunek', 'Powód odmowy', 'Cena wejścia', 'Stop', 'Cel', 'Wynik R po prowizji', 'Jak by się skończyło', 'Najlepszy moment R', 'Najgorszy moment R', 'Ocena wybicia', 'Ocena zakresu', 'Interwał min'];
-  return '\ufeff' + [head.map(s).join(';'), ...list.map(x => [s(iso(x.t)), s(KIND[x.kind] ?? 'Odrzucone'), x.dir > 0 ? 'Long' : 'Short', s(names(x).join(', ')), f(x.entry, 1), f(x.sl0, 1), f(x.tp, 1), f(x.r), s(x.reason ?? 'trwa'), f(x.best), f(x.worst), f(x.score, 0), f(x.zone?.score, 0), tfOf(x)].join(';'))].join('\r\n');
+  const head = ['Kiedy', 'Rodzaj', 'Kierunek', 'Powód odmowy', 'Cena wejścia', 'Stop', 'Cel', 'Wynik R po prowizji', 'Jak by się skończyło', 'Najlepszy moment R', 'Najgorszy moment R', 'Ocena wybicia', 'Ocena zakresu', 'Interwał min', 'Miejsce stopu'];
+  return '\ufeff' + [head.map(s).join(';'), ...list.map(x => [s(iso(x.t)), s(KIND[x.kind] ?? 'Odrzucone'), x.dir > 0 ? 'Long' : 'Short', s(names(x).join(', ')), f(x.entry, 1), f(x.sl0, 1), f(x.tp, 1), f(x.r), s(x.reason ?? 'trwa'), f(x.best), f(x.worst), f(x.score, 0), f(x.zone?.score, 0), tfOf(x), rule(x)].join(';'))].join('\r\n');
 }
 
 export function toCSV(trades) {
-  const head = ['Wejście', 'Wyjście', 'Kierunek', 'Cena wejścia', 'Cena wyjścia', 'Stop', 'Cel', 'Wielkość BTC', 'Wynik USDT', 'Wynik R', 'Prowizja USDT', 'Najlepszy moment R', 'Najgorszy moment R', 'Ocena wybicia', 'Powód wyjścia', 'Notatka', 'Interwał min'];
-  return '\ufeff' + [head.map(s).join(';'), ...trades.map(t => [s(iso(t.t0)), s(iso(t.t1)), t.dir > 0 ? 'Long' : 'Short', f(t.entry, 1), f(t.exit, 1), f(t.sl0, 1), f(t.tp, 1), f(t.qty, 4), f(t.usd), f(t.r), f(t.fees), f(t.mfe), f(t.mae), f(t.score, 0), s(t.reason), s(t.note), tfOf(t)].join(';'))].join('\r\n');
+  const head = ['Wejście', 'Wyjście', 'Kierunek', 'Cena wejścia', 'Cena wyjścia', 'Stop', 'Cel', 'Wielkość BTC', 'Wynik USDT', 'Wynik R', 'Prowizja USDT', 'Najlepszy moment R', 'Najgorszy moment R', 'Ocena wybicia', 'Powód wyjścia', 'Notatka', 'Interwał min', 'Miejsce stopu'];
+  return '\ufeff' + [head.map(s).join(';'), ...trades.map(t => [s(iso(t.t0)), s(iso(t.t1)), t.dir > 0 ? 'Long' : 'Short', f(t.entry, 1), f(t.exit, 1), f(t.sl0, 1), f(t.tp, 1), f(t.qty, 4), f(t.usd), f(t.r), f(t.fees), f(t.mfe), f(t.mae), f(t.score, 0), s(t.reason), s(t.note), tfOf(t), rule(t)].join(';'))].join('\r\n');
 }
 
 function equitySVG(curve) {
@@ -78,19 +79,19 @@ export class Journal {
   }
   // Co stało się po wybiciach, w które bot nie wszedł.
   shadows() {
-    const { bot } = this, all = bot.shadows ?? [], now = all.filter(x => tfOf(x) === MIN), S = shadowStats(now), sim = this.sim ? '<p class="simnote">To wpisy z symulacji. Znikną po zamknięciu strony.</p>' : '';
+    const { bot } = this, all = bot.shadows ?? [], now = all.filter(same), S = shadowStats(now), sim = this.sim ? '<p class="simnote">To wpisy z symulacji. Znikną po zamknięciu strony.</p>' : '';
     const head = `<h2>Journal: odrzucone wybicia</h2>${this.tabs()}${sim}<p>Bot śledzi każde wybicie, w które nie wszedł, i liczy, jaki wynik by dało. Minus oznacza, że odmowa oszczędziła stratę. To nie są transakcje i nie zmieniają konta.</p>`;
     if (bot.old) return `${head}<p class="note">Bot na serwerze ma jeszcze starszą wersję, bez tej funkcji. Zacznie zbierać dane po aktualizacji serwera.</p>`;
     if (!all.length) return `${head}<p class="note">Jeszcze nic tu nie ma. Pierwszy wpis pojawi się po pierwszym odrzuconym albo fałszywym wybiciu.</p>`;
     const cls = x => x > 0 ? 'pos' : 'neg', avg = g => g.n ? R(g.avg) : 'brak', done = g => g.n ? `${plural(g.n - g.wins, 'słuszna odmowa', 'słuszne odmowy', 'słusznych odmów')} z ${g.n}` : 'czekam na wyniki', stat = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
-    const T = bot.trades.filter(t => tfOf(t) === MIN), tr = T.length ? R(T.reduce((a, t) => a + t.r, 0) / T.length) : 'brak transakcji', total = S.reject.n + T.length;
+    const T = bot.trades.filter(same), tr = T.length ? R(T.reduce((a, t) => a + t.r, 0) / T.length) : 'brak transakcji', total = S.reject.n + T.length;
     const table = (head, list) => `<div class="tablewrap"><table><tr><th>${head}</th><th class="r">Ile razy</th><th class="r">Bez odmowy średnio</th><th class="r">Słuszne odmowy</th></tr>${list.map(w => `<tr><td>${w.name}</td><td class="r">${w.n}</td><td class="r ${cls(w.avg)}">${R(w.avg)}</td><td class="r">${w.n - w.wins} z ${w.n}</td></tr>`).join('')}</table></div>`;
     const why = S.why.length ? `<h3>Które powody odmowy pomagają</h3>${table('Powód', S.why)}` : '';
     const weak = `<h3>Czy próg 75 punktów kosztuje zyski</h3><p class="note">Słabsze zakresy, których wybicie zaliczyło wszystkie testy. Bot wszedłby w nie tylko przy łagodniejszym progu. Średnia na plusie oznacza stracone zyski.${S.weak.n ? '' : ' Jeszcze żaden się nie rozstrzygnął.'}</p>${S.weak.n ? table('Zakres', S.bands) : ''}`;
     const P = testPower(T, now).filter(p => p.pass.n + p.fail.n).sort((a, b) => (b.pass.n && b.fail.n ? b.pass.avg - b.fail.avg : -99) - (a.pass.n && a.fail.n ? a.pass.avg - a.fail.avg : -99));
     const power = P.length ? `<h3>Które testy odróżniają dobre wybicia od złych</h3><p class="note">Transakcje i odmowy razem. Test działa, gdy zaliczone wybicia mają wyraźnie lepszy średni wynik niż niezaliczone.</p><div class="tablewrap"><table><tr><th>Test</th><th class="r">Zaliczony</th><th class="r">Niezaliczony</th><th class="r">Różnica</th></tr>${P.map(p => `<tr><td>${esc(p.name)}</td><td class="r">${avg(p.pass)} (${p.pass.n})</td><td class="r">${avg(p.fail)} (${p.fail.n})</td><td class="r">${p.pass.n && p.fail.n ? R(p.pass.avg - p.fail.avg) : 'za mało'}</td></tr>`).join('')}</table></div>` : '';
     return `${head}<dl class="jstats">${stat('Odrzucone, średnio', avg(S.reject))}${stat('Odrzucone', done(S.reject))}${stat('Fałszywe, średnio', avg(S.fake))}${stat('Fałszywe', done(S.fake))}${stat('Słabsze zakresy, średnio', avg(S.weak))}${stat('Słabsze zakresy', done(S.weak))}${stat('Prawdziwe transakcje, średnio', tr)}${stat('Jeszcze śledzone', S.open)}</dl>
-      ${total < 100 ? `<p class="note">Masz ${plural(total, 'oceniony przypadek', 'ocenione przypadki', 'ocenionych przypadków')}. Poniżej około 100 te różnice są jeszcze głównie przypadkiem.</p>` : ''}${all.length > now.length || bot.trades.length > T.length ? `<p class="note">Statystyki liczą tylko świece ${MIN} min. Starsze wpisy zostają na liście z dopiskiem.</p>` : ''}${why}${weak}${power}
+      ${total < 100 ? `<p class="note">Masz ${plural(total, 'oceniony przypadek', 'ocenione przypadki', 'ocenionych przypadków')}. Poniżej około 100 te różnice są jeszcze głównie przypadkiem.</p>` : ''}${all.length > now.length || bot.trades.length > T.length ? `<p class="note">Statystyki liczą tylko obecne zasady: świece ${MIN} min i stop za strefą. Starsze wpisy zostają na liście z dopiskiem.</p>` : ''}${why}${weak}${power}
       <div class="jbar"><h3>Wszystkie wpisy</h3><button data-csv>Pobierz CSV</button></div>
       <div class="jlist">${[...all].reverse().slice(0, 100).map(x => { const r = x.r ?? netR(x, bot.m.price); return `<article class="jrow"><span>${day(x.t)}, ${hm(x.t)}</span><b>${x.dir > 0 ? 'Long' : 'Short'}</b><span>${px(x.entry)} → ${x.exit == null ? 'trwa' : px(x.exit)}</span><span class="why1">${esc(names(x).join(', '))}${x.zone ? ` (zakres ${x.zone.score}/100)` : ''}${x.reason ? `. Wyjście: ${esc(x.reason)}` : ''}${other(x)}</span><b class="${x.r == null ? '' : cls(r)}">${R(r)}</b><span>${x.r == null ? 'na razie' : r > 0 ? 'szkoda' : 'słusznie'}</span></article>`; }).join('')}</div>`;
   }

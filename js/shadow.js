@@ -9,7 +9,7 @@ export const WHY = { flow: 'Order flow przeczy', oi: 'Open interest nie rośnie'
 // Czego zabrakło słabszemu zakresowi.
 export const WEAK = { points: `Ocena zakresu poniżej ${CFG.rangeScore * 100}`, touch: 'Za mało dotknięć krawędzi' };
 
-export const openShadow = (kind, plan, t, extra = {}) => ({ kind, tf: MIN, dir: plan.dir, entry: plan.entry, sl: plan.sl, sl0: plan.sl, tp: plan.tp, risk: plan.risk, cost: plan.cost, t, checked: t,
+export const openShadow = (kind, plan, t, extra = {}) => ({ kind, tf: MIN, dir: plan.dir, entry: plan.entry, sl: plan.sl, sl0: plan.sl, tp: plan.tp, wide: plan.wide, risk: plan.risk, cost: plan.cost, t, checked: t,
   be: false, r: null, exit: null, t1: null, reason: null, best: 0, worst: 0, done: false, ...extra });
 
 // Wynik w jednostkach ryzyka po prowizji, ta sama definicja co w journalu transakcji.
@@ -32,9 +32,10 @@ export function stepShadow(s, k) {
   if (over) s.done = true;
   return hit;
 }
-// Prawdziwy powrót do zakresu kończy pozycję bota, więc kończy też ducha, oprócz pułapki. v to ocena z retestCheck.
+// Dawne zasady: prawdziwy powrót do zakresu kończył pozycję, więc kończy też ducha, oprócz pułapki. v to ocena z retestCheck.
+// Duch ze stopem za strefą (`wide`) przeczekuje powrót tak samo jak pozycja.
 export function barShadow(s, k, v) {
-  if (s.kind === 'fake' || s.r != null) return false; if (v) s.rt = { verdict: v.verdict, inside: v.inside };
+  if (s.kind === 'fake' || s.wide || s.r != null) return false; if (v) s.rt = { verdict: v.verdict, inside: v.inside };
   return (v ? v.verdict === 'back' : s.dir * (k.c - s.edge) < 0) ? resolve(s, k.c, k.t + BAR, 'prawdziwy powrót do zakresu') : false;
 }
 

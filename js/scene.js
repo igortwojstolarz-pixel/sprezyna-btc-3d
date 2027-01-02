@@ -333,18 +333,18 @@ export class Scene {
     });
   }
 
-  // Pas przy krawędzi, do której wróciła cena: od miejsca dotknięcia do granicy, za którą to już powrót.
+  // Pas przy krawędzi, do której wróciła cena: od miejsca dotknięcia do granicy, za którą to już powrót. W pozycji obejmuje całą strefę.
   drawRetest(now) {
-    const v = this.bot.retest, C = { held: COL.buy, wait: COL.range, back: COL.sell }, K = { held: 'buy', wait: 'range', back: 'sell' }; let n = 0; this.edge.visible = false;
+    const v = this.bot.retest, C = { held: COL.buy, wait: COL.range, deep: COL.range, back: COL.sell }, K = { held: 'buy', wait: 'range', deep: 'range', back: 'sell' }; let n = 0; this.edge.visible = false;
     if (v?.atr) {
-      const a = this.x(v.t) - 9, out = this.y(v.edge + v.dir * CFG.retestNear * v.atr), deep = this.y(v.edge - v.dir * CFG.returnDeep * v.atr);
+      const a = this.x(v.t) - 9, out = this.y(v.edge + v.dir * CFG.retestNear * v.atr), deep = this.y(v.edge - v.dir * (v.verdict === 'deep' ? v.width : CFG.returnDeep * v.atr));
       this.area(this.edge, a, 1.4, Math.min(out, deep), Math.max(out, deep), -4.6, 4.6); this.edge.material.color.set(C[v.verdict]); this.edge.children[0].material.color.set(C[v.verdict]);
-      this.edge.material.opacity = 0.42 + (v.live && !reduced ? 0.16 * Math.sin(now / 260) : 0);
-      this.label('rt0', `${{ held: 'Retest: rynek broni krawędzi', wait: 'Retest nierozstrzygnięty', back: 'Prawdziwy powrót do strefy' }[v.verdict]} ${num(v.hold)}/100`, a, deep - v.dir * 1.3, 4.8, K[v.verdict]);
+      this.edge.material.opacity = (v.verdict === 'deep' ? 0.24 : 0.42) + (v.live && !reduced ? 0.16 * Math.sin(now / 260) : 0);
+      this.label('rt0', v.verdict === 'deep' ? `Retest całej strefy: ${num(v.pct)}% głębokości` : `${{ held: 'Retest: rynek broni krawędzi', wait: 'Retest nierozstrzygnięty', back: 'Prawdziwy powrót do strefy' }[v.verdict]} ${num(v.hold)}/100`, a, deep - v.dir * 1.3, 4.8, K[v.verdict]);
     }
     for (const r of this.bot.retests ?? []) {
       const x = this.x(r.t); if (r.verdict === 'wait' || x < -BARS || (v && r.t === v.t)) continue;
-      this.put(this.marks, n++, x, this.y(r.edge), 2.8, 1, 1.4, 1, C[r.verdict], reduced ? 0 : now / 900, 1.6); if (!v || v.t - r.t > 8 * BAR) this.label(`rm${n}`, r.verdict === 'held' ? 'Retest obroniony' : 'Powrót do strefy', x, this.y(r.edge) - r.dir * 2, 3, K[r.verdict]);
+      this.put(this.marks, n++, x, this.y(r.edge), 2.8, 1, 1.4, 1, C[r.verdict], reduced ? 0 : now / 900, 1.6); if (!v || v.t - r.t > 8 * BAR) this.label(`rm${n}`, { held: 'Retest obroniony', deep: 'Retest całej strefy', back: 'Powrót do strefy' }[r.verdict], x, this.y(r.edge) - r.dir * 2, 3, K[r.verdict]);
     }
     this.done(this.marks, n);
   }
