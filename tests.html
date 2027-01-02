@@ -37,7 +37,8 @@ ok('brak danych obniża pokrycie poniżej progu 75', nul.coverage < 75, nul.cove
 const R = { top: 50000, bottom: 49700, width: 300 }, L = tradePlan(1, 50040, R, 60, 10000), Q = tradePlan(-1, 49660, R, 60, 10000);
 ok('long: stop poniżej, cel powyżej', L.sl < L.entry && L.tp > L.entry); ok('short: stop powyżej, cel poniżej', Q.sl > Q.entry && Q.tp < Q.entry);
 ok('strata na stopie = ryzyko konta', Math.abs(L.qty * (L.risk + L.cost) - 50) < 0.01 || L.qty * L.entry <= 50000.01, (L.qty * (L.risk + L.cost)).toFixed(2));
-ok('wąski zakres odrzuca prowizja', tradePlan(1, 50005, { top: 50000, bottom: 49950, width: 50 }, 20, 10000).netRR < CFG.minNetRR);
+{ const fee = p => p.cost > CFG.maxCost * p.target; ok('wąski zakres odrzuca prowizja, zwykły nie', fee(tradePlan(1, 50005, { top: 50000, bottom: 49950, width: 50 }, 20, 10000)) && !fee(L)); }
+ok('stop leży za drugą krawędzią', L.sl === 49691 && Q.sl === 50009 && L.risk === 349 && Q.risk === 349); ok('cel zostaje tam, gdzie był', Math.abs(L.tp - 50359) < 1e-9 && Math.abs(Q.tp - 49341) < 1e-9);
 const vp = volumeProfile([{ t: 0, l: 10, h: 12, v: 5 }, { t: 0, l: 11, h: 11.5, v: 9 }], 0, 1, 10, 14, 8);
 ok('profil zachowuje sumę wolumenu', Math.abs(vp.total - 14) < 1e-9); ok('punkt największego obrotu na miejscu', vp.poc > 11 && vp.poc < 12, vp.poc);
 
@@ -76,12 +77,17 @@ for (const dir of [1, -1]) {
   const m2 = V({ o: 94, h: 102, l: 93, c: 96, v: 80, tb: 38 }, { dir: -1 }); ok('short: retest jest lustrem', m2.verdict === 'held' && Math.abs(m2.hold - held.hold) < 1e-9);
   const K = { o: 99, h: 107, l: 98, c: 106, v: 60, tb: 40 }, B = { ...base, candle: K, cvdNow: 90, oiPct: 0.4, imbalance: 0.2, ofi: 0.2, liqShare: 0.01, spot: 0.3 }, quiet = breakoutTests(B), re = breakoutTests({ ...B, retest: held, volBest: 2.5 });
   ok('obroniony retest wzmacnia ciche wybicie', re.score > quiet.score + 5 && re.tests.length === 12 && quiet.tests.length === 11, `${quiet.score.toFixed(0)} → ${re.score.toFixed(0)}`);
-  const run = (closes, tb = 38) => { const m = new Market(), b = new Bot(m, { blocking: () => null }, { load: () => ({}), save() {} }), rg = { t0: 0, t1: 0, top: 100, bottom: 80, width: 20, atr: 10 }; m.candles = [{ t: 0, o: 100, h: 107, l: 99, c: 106, v: 100, tb: 60, closed: true }]; m.oi = 1000; m.oiByBar.set(0, 1000);
-    Object.assign(b, { state: 'POS', range: rg, pos: { tf: MIN, dir: 1, entry: 106, sl: 90, sl0: 90, tp: 140, risk: 16, cost: 0.1, qty: 1, t: 0, checked: 0, bars: 0, atr: 10, range: rg, best: 0, worst: 0, tests: [] } });
+  const run = (closes, tb = 38, pos = {}) => { const m = new Market(), b = new Bot(m, { blocking: () => null }, { load: () => ({}), save() {} }), rg = { t0: 0, t1: 0, top: 100, bottom: 80, width: 20, atr: 10 }; m.candles = [{ t: 0, o: 100, h: 107, l: 99, c: 106, v: 100, tb: 60, closed: true }]; m.oi = 1000; m.oiByBar.set(0, 1000);
+    Object.assign(b, { state: 'POS', range: rg, pos: { tf: MIN, dir: 1, entry: 106, sl: 90, sl0: 90, tp: 140, risk: 16, cost: 0.1, qty: 1, t: 0, checked: 0, bars: 0, atr: 10, range: rg, best: 0, worst: 0, tests: [], ...pos } });
     closes.forEach((x, i) => { const k = { t: (i + 1) * BAR, o: 104, h: 105, l: Math.min(98, x), c: x, v: 80, tb, closed: true }; m.candles.push(k); m.oiByBar.set(k.t, 1000); m.price = x; m.clock = k.t + BAR; b.onClose({ late: false }); }); return b; };
   const a = run([104]), w = run([99.2]), w2 = run([99.2, 99.2]), ok2 = run([99.2, 104]), d = run([95]);
-  ok('pozycja: obroniony retest jej nie zamyka', a.pos?.held === 1 && a.log[0].kind === 'retest'); ok('pozycja: płytkie zamknięcie w zakresie dostaje jedną świecę', w.pos && w.pos.rt.verdict === 'wait' && !w2.pos && w2.trades[0].reason.includes('druga świeca')); ok('pozycja: powrót nad krawędź ratuje retest', ok2.pos?.held === 1);
-  ok('pozycja: prawdziwy powrót ją zamyka', !d.pos && d.trades[0].reason.startsWith('prawdziwy powrót'), d.trades[0]?.reason); }
+  ok('dawna pozycja: obroniony retest jej nie zamyka', a.pos?.held === 1 && a.log[0].kind === 'retest'); ok('dawna pozycja: płytkie zamknięcie w zakresie dostaje jedną świecę', w.pos && w.pos.rt.verdict === 'wait' && !w2.pos && w2.trades[0].reason.includes('druga świeca')); ok('dawna pozycja: powrót nad krawędź ratuje retest', ok2.pos?.held === 1);
+  ok('dawna pozycja: prawdziwy powrót ją zamyka', !d.pos && d.trades[0].reason.startsWith('prawdziwy powrót'), d.trades[0]?.reason);
+  const wide = { wide: true, sl: 78.5, sl0: 78.5, risk: 27.5 }, z = run([99.2, 95, 84], 10, wide), told = z.log.filter(l => l.kind === 'retest');
+  ok('stop za strefą: cena w środku strefy nie zamyka pozycji', z.pos?.rt.verdict === 'deep' && Math.abs(z.pos.rt.pct - 80) < 1e-9 && !z.trades.length); ok('stop za strefą: jeden wpis i jeden kryształ na cały retest', told.length === 1 && z.retests.length === 1 && told[0].text.includes('całej strefy'), told[0]?.text);
+  const up = run([95, 104], 45, wide); ok('stop za strefą: wyjście z powrotem nad krawędź to obroniony retest', up.pos?.held === 1);
+  z.manage(78.6); const alive = !!z.pos; z.manage(78.5); ok('stop za strefą: zamyka dopiero druga krawędź', alive && !z.pos && z.trades[0].reason === 'stop loss' && z.trades[0].wide); ok('stop za strefą: po przebiciu strefy bot jej nie pamięta', !z.keep && !z.range && z.past[z.past.length - 1].exit === -1);
+  const sh = run([], 38, { ...wide, dir: -1, entry: 74, sl: 101.5, sl0: 101.5, tp: 40 }), look = c => sh.look({ t: 0, o: 78, h: 97, l: 76, c, v: 80, tb: 60, closed: true }, sh.guard(), null); ok('stop za strefą: short jest lustrem', look(95).verdict === 'deep' && Math.abs(look(95).pct - 75) < 1e-9); }
 // Płynność i spot
 { const m = new Market(); m.price = 50000; m.bookReady = true; const book = q => { m.bids = new Map([[49999.9, q], [49980, q]]); m.asks = new Map([[50000.1, q], [50020, q]]); };
   book(10); for (let i = 0; i < 100; i++) m.bookTop(i * 2000); const a = m.liquidity(); book(1); for (let i = 100; i < 106; i++) m.bookTop(i * 2000); const b = m.liquidity();
@@ -98,6 +104,7 @@ for (const dir of [1, -1]) {
   g = mk(); ok('duch: limit czasu bez rozstrzygnięcia', !stepShadow(g, at(50020, 90 * 60000)) && stepShadow(g, at(50020, 270 * 60000)) && g.reason === 'minęło 4 h 30 min' && g.done, g.reason);
   g = { ...mk(), tf: undefined }; ok('duch z czasów 5 min kończy się po 90 minutach', stepShadow(g, at(50020, 90 * 60000)) && g.done);
   g = mk(); const f = mk('fake'); ok('duch: powrót do zakresu kończy odmowę, nie pułapkę', barShadow(g, { t: 0, c: 49980 }) && !barShadow(f, { t: 0, c: 49980 }) && g.t1 === BAR);
+  const gw = openShadow('reject', { ...plan, wide: true }, 0, { why: ['oi'], edge: 49990 }); ok('duch ze stopem za strefą przeczekuje powrót', gw.wide && !barShadow(gw, { t: 0, c: 49950 }, { verdict: 'back', inside: true }) && gw.r == null && stepShadow(gw, at(49890)) && gw.reason === 'stop loss');
   const S = [{ ...mk(), r: -1, tests: [{ name: 'A', s: 0.1 }] }, { ...mk(), r: 2, why: ['oi', 'score'], tests: [{ name: 'A', s: 0.9 }] }, { ...mk('fake'), r: -1, why: [] }, mk()], T = shadowStats(S), P = testPower([{ r: 1, tests: [{ name: 'A', s: 1 }] }], S)[0];
   ok('statystyki odmów i testów', T.reject.n === 2 && T.reject.avg === 0.5 && T.fake.n === 1 && T.open === 1 && T.why.find(w => w.id === 'oi').n === 2 && T.why.find(w => w.id === 'score').n === 1 && P.pass.n === 2 && P.pass.avg === 1.5 && P.fail.avg === -1);
   ok('CSV odmów', shadowsCSV(S).split('\r\n').length === 5);
@@ -166,8 +173,8 @@ for (const dir of [1, -1]) {
   ok('statystyki journala', J.start === 10000 && J.wins === 2 && J.winRate === 50 && J.pf === 3 && Math.abs(J.dd - 100 / 10100 * 100) < 1e-9 && J.avgR === 1);
   const csv = toCSV([{ ...tr[0], note: '=1+1; "x"' }]); ok('CSV: przecinki, cudzysłowy, bez formuł', csv.includes('100,00') && csv.includes(`"'=1+1; ""x"""`) && csv.split('\r\n').length === 2); }
 // Interwał
-{ const old = { usd: -27, r: -1, t0: 1, t1: 2, dir: 1, entry: 1, exit: 1, reason: 'stop loss' }, root = document.createElement('div'), b = { trades: [old, { ...old, tf: MIN, r: 2, usd: 50 }], shadows: [], equity: 10023, m: { price: 1 } }, J = new Journal(root, b, false);
-  J.render(); ok('stara transakcja 5 min zostaje w journalu z dopiskiem', root.textContent.split('świece 5 min').length === 2 && root.textContent.includes('2'));
+{ const old = { usd: -27, r: -1, t0: 1, t1: 2, dir: 1, entry: 1, exit: 1, reason: 'stop loss' }, root = document.createElement('div'), b = { trades: [old, { ...old, tf: MIN, r: 2, usd: 50 }, { ...old, tf: MIN, wide: true }], shadows: [], equity: 10023, m: { price: 1 } }, J = new Journal(root, b, false);
+  J.render(); ok('stara transakcja 5 min zostaje w journalu z dopiskiem', root.textContent.split('świece 5 min').length === 2); ok('dawne zasady stopu oznaczone w journalu', root.textContent.split('stop w strefie').length === 2 && toCSV(b.trades).split('"za strefą"').length === 2);
   ok('zapytania i strumienie używają jednego interwału', MIN === 15 && TF === '15m' && BAR === 900000); }
 // Powiadomienia na telefon
 { const sent = [], codes = [], waits = []; let clock = 0; const mk = (x = {}) => new Phone({ topic: 'sprezyna-abcdefgh234567', level: 'wszystko', now: () => clock, wait: async ms => { waits.push(ms); clock += ms; }, post: async (u, o) => { const c = codes.shift() ?? 200; if (!c) throw new Error('sieć'); if (c === 200) sent.push({ u, ...JSON.parse(o.body) }); return { status: c }; }, ...x });
